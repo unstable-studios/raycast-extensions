@@ -2,7 +2,7 @@
   "$schema": "https://www.raycast.com/schemas/extension.json",
   "name": "singularityapp",
   "title": "SingularityApp",
-  "description": "Check your SingularityApp tasks and add new ones quickly",
+  "description": "View your SingularityApp tasks by inbox, today, upcoming, projects and tags, add new tasks, and focus on one task in Zen mode.",
   "icon": "singularity-icon.png",
   "author": "alikhil",
   "access": "public",
@@ -66,16 +66,19 @@
       "mode": "view"
     },
     {
-      "name": "set-api-token",
-      "title": "Set API Token",
-      "description": "Save your SingularityApp API token for use in other commands",
+      "name": "zen-mode",
+      "title": "Zen Mode",
+      "description": "Focus on one random non-repeating task from a selected bucket.",
       "mode": "view"
-    },
+    }
+  ],
+  "preferences": [
     {
-      "name": "set-max-count",
-      "title": "Set Max Tasks Count",
-      "description": "Configure how many tasks to fetch per request (workaround for API pagination limitation)",
-      "mode": "view"
+      "name": "apiToken",
+      "title": "API Token",
+      "description": "Your SingularityApp API token. Get it at https://me.singularity-app.com/rest-tokens",
+      "type": "password",
+      "required": true
     }
   ],
   "dependencies": {

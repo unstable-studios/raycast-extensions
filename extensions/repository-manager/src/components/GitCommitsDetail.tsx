@@ -1,4 +1,5 @@
-import { Action, ActionPanel, Detail, Icon, List, useNavigation, Clipboard, Toast, showToast } from '@raycast/api'
+import { projectShortcut, commandEnvironment } from '../platform'
+import { Keyboard, Action, ActionPanel, Detail, Icon, List, useNavigation, Clipboard, Toast, showToast } from '@raycast/api'
 import { Project } from '../project'
 import { useExec } from '@raycast/utils'
 import { OpenInEditor, OpenInTerminal } from './Open'
@@ -16,6 +17,7 @@ type Commit = {
     author: string
     date: string
     dateRelative: string
+    tags: string[]
 }
 
 type CommitDetailProps = {
@@ -25,8 +27,8 @@ type CommitDetailProps = {
 
 function CommitDetail({ project, commit }: CommitDetailProps) {
     const { pop } = useNavigation()
-    const { isLoading, data: commitDetails } = useExec('git', ['show', commit.hash, '--stat'], { cwd: project.fullPath })
-    const { data: commitDiff } = useExec('git', ['show', commit.hash], { cwd: project.fullPath })
+    const { isLoading, data: commitDetails } = useExec('git', ['show', commit.hash, '--stat'], { cwd: project.fullPath, env: commandEnvironment })
+    const { data: commitDiff } = useExec('git', ['show', commit.hash], { cwd: project.fullPath, env: commandEnvironment })
 
     const markdown = `
 # ${commit.message}
@@ -35,6 +37,7 @@ function CommitDetail({ project, commit }: CommitDetailProps) {
 - **Hash**: \`${commit.hash}\`
 - **Author**: ${commit.author}
 - **Date**: ${commit.date}
+${commit.tags.length > 0 ? `- **Tags**: ${commit.tags.map((tag) => `\`${tag}\``).join(', ')}` : ''}
 
 ## Changes
 \`\`\`
@@ -67,15 +70,25 @@ ${commitDiff || 'Loading...'}
     )
 }
 
+function getTagsFromDecorations(decorations: string | undefined): string[] {
+    return (
+        decorations
+            ?.split(', ')
+            .filter((decoration) => decoration.startsWith('tag: '))
+            .map((decoration) => decoration.replace(/^tag: /, ''))
+            .filter(Boolean) ?? []
+    )
+}
+
 export default function GitCommitsDetail({ project }: GitCommitsDetailProps) {
     const { push, pop } = useNavigation()
     const [selectedBranch, setSelectedBranch] = useState<string>('HEAD')
 
     // Get list of branches
-    const { data: branchesData } = useExec('git', ['branch', '-a'], { cwd: project.fullPath })
+    const { data: branchesData } = useExec('git', ['branch', '-a'], { cwd: project.fullPath, env: commandEnvironment })
 
     // Get commits for selected branch
-    const { isLoading, data: commitsData } = useExec('git', ['log', selectedBranch, '--pretty=format:%H|%h|%s|%an|%ad|%ar', '--date=local', '-50'], { cwd: project.fullPath })
+    const { isLoading, data: commitsData } = useExec('git', ['log', selectedBranch, '--decorate=short', '--pretty=format:%H%x1f%h%x1f%D%x1f%s%x1f%an%x1f%ad%x1f%ar', '--date=local', '-50'], { cwd: project.fullPath, env: commandEnvironment })
 
     const branches = branchesData
         ? branchesData
@@ -97,8 +110,8 @@ export default function GitCommitsDetail({ project }: GitCommitsDetailProps) {
         ? commitsData
               .split('\n')
               .map((line) => {
-                  const [hash, shortHash, message, author, date, dateRelative] = line.split('|')
-                  return { hash, shortHash, message, author, date, dateRelative }
+                  const [hash, shortHash, decorations, message, author, date, dateRelative] = line.split('\x1f')
+                  return { hash, shortHash, message, author, date, dateRelative, tags: getTagsFromDecorations(decorations) }
               })
               .filter((commit) => commit.hash && commit.message)
         : []
@@ -146,10 +159,7 @@ export default function GitCommitsDetail({ project }: GitCommitsDetailProps) {
                         key={commit.hash}
                         title={commit.message}
                         subtitle={`by ${commit.author}`}
-                        accessories={[
-                            { text: commit.shortHash, tooltip: `Full hash: ${commit.hash}` },
-                            { text: commit.dateRelative, tooltip: commit.date },
-                        ]}
+                        accessories={[...commit.tags.map((tag) => ({ text: tag, icon: Icon.Tag, tooltip: `Tag: ${tag}` })), { text: commit.shortHash, tooltip: `Full hash: ${commit.hash}` }, { text: commit.dateRelative, tooltip: commit.date }]}
                         actions={
                             <ActionPanel>
                                 <Action
@@ -167,7 +177,7 @@ export default function GitCommitsDetail({ project }: GitCommitsDetailProps) {
                                 <Action
                                     title="Copy Commit Hash"
                                     icon={Icon.Clipboard}
-                                    shortcut={{ modifiers: ['cmd'], key: 'c' }}
+                                    shortcut={Keyboard.Shortcut.Common.Copy}
                                     onAction={async () => {
                                         Clipboard.copy(commit.hash)
                                         await showToast({
@@ -180,7 +190,7 @@ export default function GitCommitsDetail({ project }: GitCommitsDetailProps) {
                                 <Action
                                     title="Copy Short Hash"
                                     icon={Icon.Clipboard}
-                                    shortcut={{ modifiers: ['cmd', 'shift'], key: 'c' }}
+                                    shortcut={projectShortcut('c', ['opt', 'shift'])}
                                     onAction={async () => {
                                         Clipboard.copy(commit.shortHash)
                                         await showToast({
@@ -193,7 +203,7 @@ export default function GitCommitsDetail({ project }: GitCommitsDetailProps) {
                                 <Action
                                     title="Copy Commit Message"
                                     icon={Icon.Clipboard}
-                                    shortcut={{ modifiers: ['cmd', 'shift'], key: 'm' }}
+                                    shortcut={projectShortcut('m', ['shift'])}
                                     onAction={async () => {
                                         Clipboard.copy(commit.message)
                                         await showToast({

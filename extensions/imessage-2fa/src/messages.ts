@@ -5,13 +5,23 @@
 
 import { homedir } from "os";
 import { resolve } from "path";
-import { useSQL } from "@raycast/utils";
+import React, { useMemo } from "react";
+import { showFailureToast, useSQL } from "@raycast/utils";
 import { Message, Preferences, SearchType } from "./types";
 import { getPreferenceValues } from "@raycast/api";
-import { calculateLookBackMinutes, escapeSqlLikePattern } from "./utils";
+import { calculateLookBackMinutes, combineMessageText, decodeAttributedBody } from "./utils";
+import { FullDiskAccessView } from "./components/FullDiskAccessView";
 
 // Path to the iMessage database
 const DB_PATH = resolve(homedir(), "Library/Messages/chat.db");
+
+// Same candidate check the code search used to run in SQL: at least 3 consecutive digits/capitals
+const CODE_CANDIDATE_REGEX = /[0-9A-Z]{3}/;
+
+// Most recent messages in the look back window to decode and filter, bounding the cost of polling every second
+const SCAN_LIMIT = 1000;
+// Most matching messages to show, applied after filtering so newer unrelated messages can't hide a code
+const RESULT_LIMIT = 100;
 
 /**
  * Options for message hook configuration
@@ -23,23 +33,38 @@ interface UseMessagesOptions {
 }
 
 /**
- * Generates the base SQL query for fetching messages
- * Applies time-based filtering based on user preferences
+ * Raw row returned by the SQL query
+ * `attributed_body` is hex encoded: the blob contains NUL bytes, and casting it to text
+ * truncates it at the first one, before the message body
  */
-function getBaseQuery() {
+interface MessageRow {
+  guid: string;
+  sender: string;
+  message_date: string;
+  text: string | null;
+  attributed_body: string | null;
+}
+
+/**
+ * Generates the SQL query for fetching messages
+ * Applies time-based filtering based on user preferences. Text filtering happens after
+ * decoding, since on recent macOS versions most messages only have a body in `attributedBody`
+ */
+function getQuery() {
   const preferences = getPreferenceValues<Preferences>();
   const lookBackUnit = preferences.lookBackUnit;
   const lookBackAmount = parseInt(preferences?.lookBackAmount || "1");
   const lookBackMinutes = calculateLookBackMinutes(lookBackUnit, lookBackAmount);
 
-  let baseQuery = `
+  let query = `
     select
       message.guid,
       message.rowid,
       ifnull(handle.uncanonicalized_id, chat.chat_identifier) AS sender,
       message.service,
       datetime(message.date / 1000000000 + 978307200, 'unixepoch', 'localtime') AS message_date,
-      coalesce(message.text, message.attributedBody) AS text,
+      message.text,
+      hex(message.attributedBody) AS attributed_body,
       message.is_read
     from message
       left join chat_message_join on chat_message_join.message_id = message.ROWID
@@ -47,46 +72,32 @@ function getBaseQuery() {
       left join handle on message.handle_id = handle.ROWID
     where message.is_from_me = 0
       and (message.text is not null or message.attributedBody is not null)
-      and length(coalesce(message.text, message.attributedBody)) > 0
       and datetime(message.date / 1000000000 + strftime('%s', '2001-01-01'), 'unixepoch', 'localtime') >= datetime('now', '-${lookBackMinutes} minutes', 'localtime')
 	`;
-  if (preferences.ignoreRead) baseQuery += " and message.is_read = 0";
+  if (preferences.ignoreRead) query += " and message.is_read = 0";
 
-  return baseQuery;
+  return `${query} \norder by message.date desc limit ${SCAN_LIMIT}`.trim();
 }
 
 /**
- * Builds the complete SQL query with search and filtering options
- * @param options Search and filtering parameters
+ * Converts a raw row into a message, decoding the rich text body
  */
-function getQuery(options: { searchText?: string; searchType: SearchType }) {
-  let baseQuery = getBaseQuery();
+function toMessage({ attributed_body, ...row }: MessageRow): Message {
+  const text = combineMessageText(row.text, decodeAttributedBody(attributed_body));
+  return { ...row, text, displayText: text };
+}
 
-  if (options.searchType === "code") {
-    baseQuery = `${baseQuery} \nand (
-      -- Matches 3 alphanumeric (e.g., 'ABC')
-      coalesce(message.text, message.attributedBody) glob '*[0-9A-Z][0-9A-Z][0-9A-Z]*'
-      -- Matches 4 alphanumeric (e.g., 'ABCD')
-      or coalesce(message.text, message.attributedBody) glob '*[0-9A-Z][0-9A-Z][0-9A-Z][0-9A-Z]*'
-      -- Matches 5 alphanumeric (e.g., 'ABCDE')
-      or coalesce(message.text, message.attributedBody) glob '*[0-9A-Z][0-9A-Z][0-9A-Z][0-9A-Z][0-9A-Z]*'
-      -- Matches 6 alphanumeric (e.g., 'ABCDEF')
-      or coalesce(message.text, message.attributedBody) glob '*[0-9A-Z][0-9A-Z][0-9A-Z][0-9A-Z][0-9A-Z][0-9A-Z]*'
-      -- Matches format '123-456'
-      or coalesce(message.text, message.attributedBody) glob '*[0-9][0-9][0-9]-[0-9][0-9][0-9]*'
-      -- Matches 7 alphanumeric (e.g., 'ABCDEFG')
-      or coalesce(message.text, message.attributedBody) glob '*[0-9A-Z][0-9A-Z][0-9A-Z][0-9A-Z][0-9A-Z][0-9A-Z][0-9A-Z]*'
-      -- Matches 8 alphanumeric (e.g., 'ABCDEFGH')
-      or coalesce(message.text, message.attributedBody) glob '*[0-9A-Z][0-9A-Z][0-9A-Z][0-9A-Z][0-9A-Z][0-9A-Z][0-9A-Z][0-9A-Z]*'
-    )`;
-  }
-
-  if (options.searchText && options.searchText !== "") {
-    const escapedSearchText = escapeSqlLikePattern(options.searchText);
-    baseQuery = `${baseQuery} \nand coalesce(message.text, message.attributedBody) like '%${escapedSearchText}%'`;
-  }
-
-  return `${baseQuery} \norder by message.date desc limit 100`.trim();
+/**
+ * Whether the database could not be opened because Raycast lacks Full Disk Access
+ * `useSQL` only shows its permission screen when sqlite3 says "authorization denied". When macOS
+ * refuses the file, sqlite3 says "unable to open database" instead, and the copy `useSQL` makes
+ * when that message contains a "5" or "14" (for example in the user name) fails with EPERM
+ */
+function isDiskAccessError(error: unknown): boolean {
+  return (
+    error instanceof Error &&
+    (error.message.includes("unable to open database") || (error as NodeJS.ErrnoException).code === "EPERM")
+  );
 }
 
 /**
@@ -94,7 +105,6 @@ function getQuery(options: { searchText?: string; searchType: SearchType }) {
  * Provides real-time message monitoring using SQLite database
  */
 export function useMessages(options: UseMessagesOptions) {
-  const query = getQuery(options);
   const enabled = options.enabled ?? true;
 
   if (!enabled) {
@@ -105,7 +115,24 @@ export function useMessages(options: UseMessagesOptions) {
     };
   }
 
-  const result = useSQL<Message>(DB_PATH, query);
+  const result = useSQL<MessageRow>(DB_PATH, getQuery(), {
+    onError: (error) => {
+      if (!isDiskAccessError(error)) showFailureToast(error, { title: "Cannot query the data" });
+    },
+  });
 
-  return result;
+  const data = useMemo(() => {
+    const searchText = options.searchText?.toLowerCase();
+    return result.data
+      ?.map(toMessage)
+      .filter((message) => message.text.length > 0)
+      .filter((message) => options.searchType !== "code" || CODE_CANDIDATE_REGEX.test(message.text))
+      .filter((message) => !searchText || message.text.toLowerCase().includes(searchText))
+      .slice(0, RESULT_LIMIT);
+  }, [result.data, options.searchText, options.searchType]);
+
+  const permissionView =
+    result.permissionView ?? (isDiskAccessError(result.error) ? React.createElement(FullDiskAccessView) : undefined);
+
+  return { ...result, data, permissionView };
 }

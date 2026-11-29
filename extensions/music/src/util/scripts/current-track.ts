@@ -6,10 +6,10 @@ import * as TE from "fp-ts/TaskEither";
 import { match } from "ts-pattern";
 
 import { getLibraryName } from "./general";
-import { createQueryString, parseQueryString, runScript, tell } from "../apple-script";
+import { createQueryString, escapeAppleScriptString, parseQueryString, runScript, tell } from "../apple-script";
 import { STAR_VALUE } from "../constants";
 import { getMacosVersion } from "../get-macos-version";
-import { ScriptError, Track } from "../models";
+import { MenuBarSnapshot, PlayerState, ScriptError, Track } from "../models";
 
 const FAVORITE_CONFIRMATION_TIMEOUT_MS = 10_000;
 const FAVORITE_POLL_INTERVAL_MS = 250;
@@ -27,7 +27,6 @@ const getSetFavoriteCommand = (versionMajor: number, targetState: boolean) =>
     ? `set favorited of current track to ${targetState.toString()}`
     : `set loved of current track to ${targetState.toString()}`;
 const getFavoriteByVersion = (versionMajor: number) => tell("Music", getFavoriteCommand(versionMajor));
-const escapeAppleScriptString = (value: string) => value.replace(/\\/g, "\\\\").replace(/"/g, '\\"');
 const getFavoriteForCurrentTrackIdByVersion = (versionMajor: number, trackId: string) =>
   runScript(`
     tell application "Music"
@@ -58,6 +57,63 @@ const getFavoriteTimeoutError = (targetState: boolean, lastError?: Error | Scrip
       lastError ? ` (last check error: ${getFavoriteErrorMessage(lastError)})` : ""
     }.`,
   );
+
+type MenuBarSnapshotQuery = {
+  kind: string;
+  playerState?: string;
+  id?: string;
+  name?: string;
+  artist?: string;
+  album?: string;
+  duration?: string;
+  rating?: string;
+  favorited?: string;
+};
+
+const getMenuBarNotRunningQueryString = createQueryString({
+  kind: '"not-running"',
+});
+const getMenuBarNoTrackQueryString = createQueryString({
+  kind: '"no-track"',
+  playerState: "trackPlayerState",
+});
+const getMenuBarTrackQueryString = createQueryString({
+  kind: '"ok"',
+  playerState: "trackPlayerState",
+  id: "trackId",
+  name: "trackName",
+  artist: "trackArtist",
+  album: "trackAlbum",
+  duration: "trackDuration",
+  rating: "trackRating",
+  favorited: "trackFavorited",
+});
+
+const toPlayerState = (playerState?: string): PlayerState =>
+  match(playerState)
+    .with(PlayerState.PLAYING, () => PlayerState.PLAYING)
+    .with(PlayerState.PAUSED, () => PlayerState.PAUSED)
+    .otherwise(() => PlayerState.STOPPED);
+
+const toMenuBarSnapshot = (query: MenuBarSnapshotQuery): MenuBarSnapshot =>
+  match(query.kind)
+    .with("ok", () => ({
+      kind: "ok" as const,
+      playerState: toPlayerState(query.playerState),
+      track: {
+        id: query.id,
+        name: query.name ?? "",
+        artist: query.artist ?? "",
+        album: query.album ?? "",
+        duration: query.duration ?? "",
+        favorited: query.favorited,
+      },
+    }))
+    .with("no-track", () => ({
+      kind: "no-track" as const,
+      playerState: toPlayerState(query.playerState),
+    }))
+    .otherwise(() => ({ kind: "not-running" as const }));
 
 const waitForFavoriteConfirmation = (
   getFavoriteStatus: () => TE.TaskEither<ScriptError, string>,
@@ -135,7 +191,9 @@ export const addToLibrary = pipe(
 
     return pipe(
       getLibraryName,
-      TE.chain((name) => tell("Music", `duplicate current track to library playlist "${name}"`)),
+      TE.chain((name) =>
+        tell("Music", `duplicate current track to library playlist "${escapeAppleScriptString(name)}"`),
+      ),
     );
   }),
 );
@@ -151,115 +209,145 @@ export const getCurrentTrackRating = pipe(
   TE.map((rating) => Math.round(rating / STAR_VALUE)),
 );
 
-const getScriptForAddTo = (playlist: string, library = "source 1") =>
-  match(library)
-    .with(
-      "source 1",
-      () =>
-        `
-tell application "Music"
-	set theName to name of current track
-	set theArtist to artist of current track
-	set theAlbum to album of the current track
-	set existingTracks to get tracks of source 1 whose name is theName and artist is theArtist and album is theAlbum
+const isFavoriteSongsName = (name: string) => /^(favorite|favourite) songs$/i.test(name.trim());
 
-	if (count of existingTracks) = 0 then
-		set theCount to count of tracks of source 1
-		duplicate current track to source 1
-
-		repeat while theCount = (count of tracks of source 1)
-			delay 1
-		end repeat
-	end if
-
-	set theTrack to first track of source 1 whose name is theName and artist is theArtist and album is theAlbum
-	duplicate theTrack to playlist "${playlist}"
-end tell
-`,
-    )
-    .otherwise(
-      () =>
-        `
-tell application "Music"
-	set theName to name of current track
-	set theArtist to artist of current track
-	set theAlbum to album of the current track
-	set existingTracks to get tracks of source "${library}" whose name is theName and artist is theArtist and album is theAlbum
-
-	if (count of existingTracks) = 0 then
-		set theCount to count of tracks of "${library}"
-		duplicate current track to library playlist "${library}"
-
-		repeat while theCount = (count of tracks of "${library}")
-			delay 1
-		end repeat
-	end if
-
-	set theTrack to first track of library playlist "${library}" whose name is theName and artist is theArtist and album is theAlbum
-	duplicate theTrack to playlist "${playlist}"
-end tell
-`,
-    );
-
-/**
- *
- * Add a track to a playlist
- * @param playlist - The name of the target playlist
- */
-export const addToPlaylist = (playlist: string) =>
-  pipe(
-    getLibraryName,
-    TE.chain((library) =>
-      pipe(
-        getScriptForAddTo(playlist, library),
-        runScript,
-        TE.orElse((err) => {
-          console.error(err);
-          return pipe(getScriptForAddTo(playlist, "source 1"), runScript);
-        }),
-      ),
-    ),
-  );
-
-export const getCurrentTrack = (): TE.TaskEither<Error, Readonly<Track>> => {
-  const querystring = createQueryString({
-    id: "trackId",
-    name: "trackName",
-    artist: "trackArtist",
-    album: "trackAlbum",
-    duration: "trackDuration",
-    rating: "trackRating",
-  });
-
-  // prettier-ignore
-  return pipe(
-    runScript(`
-      set output to ""
-      tell application "System Events"
-        set isNotRunning to (count of (every process whose name is "Music")) = 0
-      end tell
-
-      if isNotRunning then
-        error
-      else
-        tell application "Music"
-          set t to (get current track)
-          set trackId to id of t
-          set trackName to name of t
-          set trackArtist to artist of t
-          set trackAlbum to album of t
-          set trackDuration to duration of t
-          set trackRating to rating of t
-
-          set output to ${querystring}
-        end tell
+/** Add once, then wait for the specific track rather than the library's total count. */
+export const addToPlaylist = (playlist: string): TE.TaskEither<Error, string> => {
+  const escapedPlaylist = escapeAppleScriptString(playlist);
+  const addTrack = runScript(`
+    tell application "Music"
+      set targetPlaylist to playlist "${escapedPlaylist}"
+      if smart of targetPlaylist then
+        error "Music manages this playlist automatically. Use Favorite Track for Favorite Songs."
       end if
 
-      return output
-    `),
-    TE.map(parseQueryString<Track>())
+      try
+        set playingTrack to current track
+        set theName to name of playingTrack
+        set theArtist to artist of playingTrack
+        set theAlbum to album of playingTrack
+      on error number -1728
+        error "Music cannot access the current track. For station tracks, add the song in Music first."
+      end try
+
+      set existingTracks to (get tracks of library playlist 1 whose name is theName and artist is theArtist and album is theAlbum)
+      if (count of existingTracks) = 0 then
+        try
+          duplicate playingTrack to library playlist 1
+        on error number -10006
+          duplicate playingTrack to source 1
+        end try
+        repeat 20 times
+          set existingTracks to (get tracks of library playlist 1 whose name is theName and artist is theArtist and album is theAlbum)
+          if (count of existingTracks) > 0 then exit repeat
+          delay 0.25
+        end repeat
+      end if
+
+      if (count of existingTracks) = 0 then
+        error "The track has not appeared in your library yet. Wait for Music to sync, then try again."
+      end if
+
+      try
+        duplicate (item 1 of existingTracks) to targetPlaylist
+      on error number -54
+        error "Music does not allow adding to this playlist. For Favorite Songs, use Favorite Track."
+      end try
+    end tell
+  `);
+
+  if (!isFavoriteSongsName(playlist)) return addTrack;
+
+  return pipe(
+    tell("Music", `get smart of playlist "${escapedPlaylist}"`),
+    TE.chainW((isSmart) => (isSmart.trim() === "true" ? favorite : addTrack)),
   );
 };
+
+export const getCurrentTrack = (): TE.TaskEither<Error, Readonly<Track>> => {
+  return pipe(
+    TE.tryCatch(() => getMacosVersion(), E.toError),
+    TE.chainW((version) => {
+      const favProp = isSonomaOrNewer(version.major) ? "favorited" : "loved";
+      const querystring = createQueryString({
+        id: "trackId",
+        name: "trackName",
+        artist: "trackArtist",
+        album: "trackAlbum",
+        duration: "trackDuration",
+        rating: "trackRating",
+        favorited: "trackFavorited",
+      });
+
+      // prettier-ignore
+      return pipe(
+        runScript(`
+          set output to ""
+          tell application "System Events"
+            set isNotRunning to (count of (every process whose name is "Music")) = 0
+          end tell
+
+          if isNotRunning then
+            error
+          else
+            tell application "Music"
+              set t to (get current track)
+              set trackId to id of t
+              set trackName to name of t
+              set trackArtist to artist of t
+              set trackAlbum to album of t
+              set trackDuration to duration of t
+              set trackRating to rating of t
+              set trackFavorited to ${favProp} of t
+
+              set output to ${querystring}
+            end tell
+          end if
+
+          return output
+        `),
+        TE.map(parseQueryString<Track>()),
+      );
+    }),
+  );
+};
+
+export const getMenuBarSnapshot = (): TE.TaskEither<Error, MenuBarSnapshot> =>
+  pipe(
+    TE.tryCatch(() => getMacosVersion(), E.toError),
+    TE.chainW((version) => {
+      const favoriteProperty = getFavoritePropertyByVersion(version.major);
+
+      return pipe(
+        runScript(`
+          if application "Music" is running then
+            tell application "Music"
+              set trackPlayerState to (player state as text)
+
+              try
+                set t to (get current track)
+                set trackId to (id of t) as text
+                set trackName to name of t
+                set trackArtist to artist of t
+                set trackAlbum to album of t
+                set trackDuration to (duration of t) as text
+                set trackRating to (rating of t) as text
+                set trackFavorited to (${favoriteProperty} of t) as text
+
+                return ${getMenuBarTrackQueryString}
+              on error
+                return ${getMenuBarNoTrackQueryString}
+              end try
+            end tell
+          else
+            return ${getMenuBarNotRunningQueryString}
+          end if
+        `),
+        TE.map(parseQueryString<MenuBarSnapshotQuery>()),
+        TE.map(toMenuBarSnapshot),
+      );
+    }),
+  );
 
 // Adapted from: https://dougscripts.com/itunes/2018/05/remove-currently-playing-from-current-playlist/
 export const removeCurrentTrackFromCurrentPlaylist = (): TE.TaskEither<

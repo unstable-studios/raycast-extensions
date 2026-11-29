@@ -1,5 +1,6 @@
 import { getPreferenceValues } from "@raycast/api";
-import { execSync } from "node:child_process";
+import { execSync, execFile } from "node:child_process";
+import { promisify } from "node:util";
 
 export const MULLVAD_DEVICE_TAG = "tag:mullvad-exit-node";
 
@@ -12,6 +13,15 @@ export type Location = {
   Longitude: number;
   Priority: number;
 };
+
+export interface Service {
+  name: string;
+  addresses: string[];
+  hostname: string;
+  ports: string[];
+  displayName?: string;
+  type?: string;
+}
 
 export interface Device {
   self: boolean;
@@ -39,20 +49,44 @@ export class ENOBUFSError extends Error {}
 export class MaxBufferNaNError extends Error {}
 
 export type StatusDevice = {
-  Active: boolean;
   ID: string;
+  PublicKey: string;
+  HostName: string;
   DNSName: string;
+  OS: string;
+  UserID: number;
+  TailscaleIPs: string[];
+  AllowedIPs: string[];
+  Addrs: string[] | null;
+  CurAddr: string;
+  Relay: string;
+  PeerRelay: string;
+  RxBytes: number;
+  TxBytes: number;
+  Created: string;
+  LastWrite: string;
+  LastSeen: string;
+  LastHandshake: string;
+  Online: boolean;
   ExitNode: boolean;
   ExitNodeOption: boolean;
-  Online: boolean;
-  OS: string;
-  TailscaleIPs: string[];
-  LastSeen: string;
-  UserID: number;
-  HostName: string;
+  Active: boolean;
+  PeerAPIURL: string[] | null;
+  TaildropTarget: number;
+  NoFileSharingReason: string;
+  InNetworkMap: boolean;
+  InMagicSock: boolean;
+  InEngine: boolean;
+  /** Only present when the key has expired. */
+  Expired?: boolean;
+  KeyExpiry?: string;
   /** Present when the device advertises Tailscale SSH (sshHostKeys in status --json). */
   sshHostKeys?: string[];
   Tags?: string[];
+  /** Only present on Self. */
+  Capabilities?: string[];
+  /** Only present on Self. */
+  CapMap?: Record<string, null | string[]>;
   Location?: Location;
 };
 
@@ -61,9 +95,19 @@ export type StatusDevice = {
  */
 export type StatusResponse = {
   Version: string;
+  BackendState: string;
+  HaveNodeKey: boolean;
+  AuthURL: string;
   TailscaleIPs: string[];
   Self: StatusDevice;
+  Health: string[];
   MagicDNSSuffix: string;
+  CurrentTailnet: {
+    Name: string;
+    MagicDNSSuffix: string;
+    MagicDNSEnabled: boolean;
+  };
+  CertDomains: string[] | null;
   Peer: Record<string, StatusDevice>;
   User: Record<
     string,
@@ -71,9 +115,10 @@ export type StatusResponse = {
       ID: number;
       DisplayName: string;
       LoginName: string;
-      ProfilePictureURL: string;
+      ProfilePicURL?: string;
     }
   >;
+  ClientVersion: null | unknown;
 };
 
 /**
@@ -81,11 +126,14 @@ export type StatusResponse = {
  * These are mentioned to not be stable and may change in the future. Doubtful, but possible.
  */
 export type NetcheckResponse = {
+  Now: string;
   UDP: boolean;
-  IPv4: boolean;
-  GlobalV4: string;
   IPv6: boolean;
-  GlobalV6: string;
+  IPv4: boolean;
+  IPv6CanSend: boolean;
+  IPv4CanSend: boolean;
+  OSHasIPv6: boolean;
+  ICMPv4: boolean;
   MappingVariesByDestIP: boolean;
   UPnP: boolean;
   PMP: boolean;
@@ -94,10 +142,15 @@ export type NetcheckResponse = {
   RegionLatency: Record<string, number>;
   RegionV4Latency: Record<string, number>;
   RegionV6Latency: Record<string, number>;
+  GlobalV4Counters: Record<string, number>;
+  GlobalV6Counters: Record<string, number> | null;
+  GlobalV4: string;
+  GlobalV6: string;
+  CaptivePortal: boolean;
 };
 
 export type DerpRegion = {
-  RegionId: number;
+  RegionID: number;
   RegionCode: string;
   RegionName: string;
   Latitude: number;
@@ -135,17 +188,40 @@ export function getStatus(peers = true) {
   return data;
 }
 
+type ServiceResponse = {
+  Name: string;
+  Addrs: string[];
+  Ports: string[];
+  Hostname: string;
+  DisplayName?: string;
+  Type?: string;
+};
+
+export function getServices(): Service[] {
+  const resp = tailscale("service list --json");
+  const services = JSON.parse(resp) as ServiceResponse[];
+
+  return services.map((service) => ({
+    name: service.Name.replace(/^svc:/, ""),
+    addresses: service.Addrs,
+    hostname: service.Hostname,
+    ports: service.Ports,
+    displayName: service.DisplayName,
+    type: service.Type?.toLowerCase(),
+  }));
+}
+
 export function getNetcheck() {
   const resp = tailscale("netcheck --format json");
   return JSON.parse(resp);
 }
 
 /**
- * This funtion relies on a debug command, so it may not be stable on the returned value.
+ * This function relies on a debug command, so it may not be stable on the returned value.
  */
 export function getDerpMap() {
   const resp = tailscale("debug netmap");
-  return JSON.parse(resp).DERPMap.Regions as DerpRegion[];
+  return JSON.parse(resp).DERPMap.Regions as Record<string, DerpRegion>;
 }
 
 export function getDevices(status: StatusResponse) {
@@ -228,6 +304,40 @@ const execMaxBuffersBytes: number =
   prefs.tailscaleExecMaxBuffersMB && (prefs.tailscaleExecMaxBuffersMB as number)
     ? prefs.tailscaleExecMaxBuffersMB * 1024 * 1024
     : 10 * 1024 * 1024; // 10 megabytes
+
+const execFileAsync = promisify(execFile);
+
+const TAILSCALE_ASYNC_TIMEOUT_MS = 15_000;
+
+/**
+ * tailscaleAsync runs a command against the Tailscale CLI asynchronously,
+ * keeping stdout and stderr separate, with a finite timeout and the
+ * configurable max buffer size. Non-zero exits reject with the child process
+ * error (with `.stdout` and `.stderr` attached), so callers can distinguish
+ * CLI failures from successful runs.
+ */
+export async function tailscaleAsync(args: string[]): Promise<{ stdout: string; stderr: string }> {
+  let result;
+  try {
+    result = await execFileAsync(tailscalePath, args, {
+      maxBuffer: execMaxBuffersBytes,
+      timeout: TAILSCALE_ASYNC_TIMEOUT_MS,
+      env: { ...process.env, TAILSCALE_BE_CLI: "1" },
+    });
+  } catch (err) {
+    if (err instanceof Error) {
+      const code = (err as NodeJS.ErrnoException).code;
+      if (code === "ENOENT" || err.message.includes("No such file or directory")) {
+        throw new InvalidPathError();
+      } else if ((err as { stderr?: string }).stderr?.includes("is Tailscale running?")) {
+        throw new NotRunningError();
+      }
+    }
+    console.log(`throwing error: ${err}`);
+    throw err;
+  }
+  return { stdout: result.stdout, stderr: result.stderr };
+}
 
 /**
  * tailscale runs a command against the Tailscale CLI.

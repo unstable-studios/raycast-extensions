@@ -2,16 +2,17 @@ import { ObsidianVault } from "@/obsidian";
 import { getVaultNameFromPath, getVaultsFromPreferences } from "@/obsidian/internal/obsidian";
 import { getNotes, getExcludedFolders, getNoteFileContent, getMedia } from "@/obsidian/internal/vault";
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
+import { getPreferenceValues } from "@raycast/api";
 import { createTempVault } from "./helpers/createTemporaryVault";
 import fs from "fs";
 import path from "path";
 
 vi.mock("@raycast/api", () => ({
-  getPreferenceValues: () => ({
+  getPreferenceValues: vi.fn(() => ({
     excludedFolders: "",
     configFileName: ".obsidian",
     vaultPath: "/Test/test/test/vaultname",
-  }),
+  })),
   Icon: { Video: "video", Microphone: "mic" },
   Cache: class MockCache {
     private storage = new Map<string, string>();
@@ -55,9 +56,20 @@ describe("vault", () => {
   });
 
   describe("getExistingVaultsFromPreferences", () => {
-    it("should  get exisitng vaults from preferences", () => {
+    it("should get existing vaults from preferences", () => {
       const vaults = getVaultsFromPreferences();
       console.log(vaults);
+    });
+
+    it("should not throw and return empty array when vaultPath preference is undefined (first install)", () => {
+      vi.mocked(getPreferenceValues).mockReturnValue({
+        vaultPath: undefined as unknown as string,
+        excludedFolders: "",
+        configFileName: ".obsidian",
+      });
+      expect(() => getVaultsFromPreferences()).not.toThrow();
+      expect(getVaultsFromPreferences()).toEqual([]);
+      vi.mocked(getPreferenceValues).mockRestore();
     });
   });
 
@@ -149,10 +161,14 @@ describe("vault", () => {
         expect(note).toHaveProperty("path");
         expect(note).toHaveProperty("lastModified");
         expect(note).toHaveProperty("bookmarked");
+        expect(note).toHaveProperty("createdAt");
+        expect(note).toHaveProperty("fileSize");
         expect(typeof note.title).toBe("string");
         expect(typeof note.path).toBe("string");
         expect(note.lastModified).toBeInstanceOf(Date);
         expect(typeof note.bookmarked).toBe("boolean");
+        expect(note.createdAt).toBeInstanceOf(Date);
+        expect(note.fileSize).toBe(fs.statSync(note.path).size);
       });
 
       // Should have at least 3 notes (2 md + 1 canvas)
@@ -190,7 +206,9 @@ describe("vault", () => {
 
     it("should work with custom config file names", () => {
       const customConfigDir = ".config";
-      fs.mkdirSync(path.join(tempVaultData.vault.path, customConfigDir), { recursive: true });
+      fs.mkdirSync(path.join(tempVaultData.vault.path, customConfigDir), {
+        recursive: true,
+      });
 
       const appJsonPath = path.join(tempVaultData.vault.path, customConfigDir, "app.json");
       const appConfig = {

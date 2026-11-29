@@ -1,32 +1,49 @@
 import { Detail, List } from "@raycast/api";
 import { usePromise } from "@raycast/utils";
 import { fetchTypes } from "../../api";
-import { PokemonType } from "../../types";
+import { PokemonType, Type } from "../../types";
 import { calculateEffectiveness } from "../../utils";
 
 export default function WeaknessMetadata(props: {
   type?: string;
   types: PokemonType[];
+  allTypes?: Type[];
+  showNeutral?: boolean;
 }) {
   const TagListComponent =
     props.type === "detail"
       ? Detail.Metadata.TagList
       : List.Item.Detail.Metadata.TagList;
 
-  const { data: allTypes } = usePromise(fetchTypes);
+  // Only fetch when the caller didn't already provide the full type list.
+  const { data: fetchedTypes } = usePromise(fetchTypes, [], {
+    execute: !props.allTypes,
+  });
 
-  const { weak, resistant, immune } = calculateEffectiveness(
+  const allTypes = props.allTypes ?? fetchedTypes ?? [];
+
+  const { weak, normal, resistant, immune } = calculateEffectiveness(
     props.types,
-    allTypes || [],
+    allTypes,
   );
 
   const tagList = [];
 
   if (weak.length) {
     tagList.push(
-      <TagListComponent title="Weak To" key="weak">
-        {weak.map(({ text, color }, index) => (
-          <TagListComponent.Item key={index} text={text} color={color} />
+      <TagListComponent title="Weaknesses" key="weak">
+        {weak.map((props, index) => (
+          <TagListComponent.Item key={index} {...props} />
+        ))}
+      </TagListComponent>,
+    );
+  }
+
+  if (props.showNeutral && normal.length) {
+    tagList.push(
+      <TagListComponent title="Normal" key="normal">
+        {normal.map((props, index) => (
+          <TagListComponent.Item key={index} {...props} />
         ))}
       </TagListComponent>,
     );
@@ -34,9 +51,9 @@ export default function WeaknessMetadata(props: {
 
   if (immune.length) {
     tagList.push(
-      <TagListComponent title="Immune To" key="immute">
-        {immune.map(({ text, color }, index) => (
-          <TagListComponent.Item key={index} text={text} color={color} />
+      <TagListComponent title="Immunities" key="immune">
+        {immune.map((props, index) => (
+          <TagListComponent.Item key={index} {...props} />
         ))}
       </TagListComponent>,
     );
@@ -44,9 +61,9 @@ export default function WeaknessMetadata(props: {
 
   if (resistant.length) {
     tagList.push(
-      <TagListComponent title="Resistant To" key="resistant">
-        {resistant.map(({ text, color }, index) => (
-          <TagListComponent.Item key={index} text={text} color={color} />
+      <TagListComponent title="Resistances" key="resistant">
+        {resistant.map((props, index) => (
+          <TagListComponent.Item key={index} {...props} />
         ))}
       </TagListComponent>,
     );

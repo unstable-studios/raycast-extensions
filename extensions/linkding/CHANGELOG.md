@@ -1,5 +1,13 @@
 # Linkding Changelog
 
+## [Dia support in Save Browser Tab] - 2026-11-17
+
+- Add Dia support to Save Browser Tab ([#33011](https://github.com/raycast/extensions/issues/33011)).
+
+## [Fix Save Browser Tab] - 2026-05-20
+
+- Add Microsoft Edge support to Save Browser Tab.
+
 ## [Frecency + Refactor] - 2026-01-26
 
 - chore: npm audit fix

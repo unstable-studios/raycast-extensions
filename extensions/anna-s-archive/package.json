@@ -2,49 +2,20 @@
   "$schema": "https://www.raycast.com/schemas/extension.json",
   "name": "anna-s-archive",
   "title": "Anna's Archive",
-  "description": "Search Anna's Archive, the largest truly open library in human history",
+  "description": "Search Anna's Archive, the open library of books and papers. This extension is obsolete because the site now blocks bots.",
   "icon": "command-icon.png",
   "author": "j3lte",
+  "contributors": [
+    "seanwessmith"
+  ],
   "license": "MIT",
   "commands": [
     {
       "name": "search-archives",
-      "title": "Search Archives",
+      "title": "Search Archives (Obsolete)",
       "subtitle": "Anna's Archive",
-      "description": "Search Anna's Archive, the largest truly open library in human history",
+      "description": "This extension is obsolete, due to Anna's Archive implementing bot protection. Please uninstall the extension.",
       "mode": "view"
-    }
-  ],
-  "preferences": [
-    {
-      "name": "mirror",
-      "title": "Mirror",
-      "type": "dropdown",
-      "default": "https://annas-archive.li",
-      "description": "Choose a mirror to use",
-      "required": false,
-      "data": [
-        {
-          "value": "https://annas-archive.li",
-          "title": "https://annas-archive.li"
-        },
-        {
-          "value": "https://annas-archive.pm",
-          "title": "https://annas-archive.pm"
-        },
-        {
-          "value": "https://annas-archive.in",
-          "title": "https://annas-archive.in"
-        }
-      ]
-    },
-    {
-      "name": "customMirror",
-      "title": "Custom Mirror",
-      "type": "textfield",
-      "default": "",
-      "description": "Enter a custom mirror URL to use, something like \"https://de.anna-archive.org\". Only use this if the default mirrors are not working for you. I cannot guarantee that this will work, use at your own risk.",
-      "required": false
     }
   ],
   "platforms": [
@@ -52,9 +23,7 @@
     "Windows"
   ],
   "dependencies": {
-    "@raycast/api": "^1.104.1",
-    "@raycast/utils": "^2.2.2",
-    "cheerio": "^1.1.2"
+    "@raycast/api": "^1.104.1"
   },
   "devDependencies": {
     "@raycast/eslint-config": "^2.1.1",

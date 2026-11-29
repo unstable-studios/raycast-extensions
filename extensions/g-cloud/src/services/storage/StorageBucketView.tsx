@@ -9,6 +9,7 @@ import {
   confirmAlert,
   Form,
   Color,
+  getPreferenceValues,
 } from "@raycast/api";
 import { useState, useEffect } from "react";
 import StorageObjectsView from "./StorageObjectsView";
@@ -18,15 +19,18 @@ import IAMMembersView from "./IAMMembersView";
 import { IAMMembersByPrincipalView } from "../iam";
 import StorageStatsView from "./StorageStatsView";
 import { ServiceViewBar } from "../../utils/ServiceViewBar";
+import { CacheManager } from "../../utils/CacheManager";
 import { initializeQuickLink } from "../../utils/QuickLinks";
 import { listStorageBuckets, createStorageBucket, deleteStorageBucket } from "../../utils/gcpApi";
 import { LogsView } from "../logs-service";
 import { ApiErrorView } from "../../components/ApiErrorView";
 import { CloudShellAction } from "../../components/CloudShellAction";
+import { friendlyErrorMessage } from "../../utils/errorMessages";
 
 interface StorageBucketViewProps {
   projectId: string;
   gcloudPath: string;
+  onProjectChange?: (projectId: string) => void;
 }
 
 interface Bucket {
@@ -37,7 +41,8 @@ interface Bucket {
   created: string;
 }
 
-export default function StorageBucketView({ projectId, gcloudPath }: StorageBucketViewProps) {
+export default function StorageBucketView({ projectId, gcloudPath, onProjectChange }: StorageBucketViewProps) {
+  const defaultRegion = getPreferenceValues<Preferences>().defaultRegion || "us-central1";
   const [isLoading, setIsLoading] = useState(true);
   const [buckets, setBuckets] = useState<Bucket[]>([]);
   const [error, setError] = useState<string | null>(null);
@@ -47,7 +52,7 @@ export default function StorageBucketView({ projectId, gcloudPath }: StorageBuck
     initializeQuickLink(projectId);
 
     fetchBuckets();
-  }, []);
+  }, [projectId, gcloudPath]);
 
   function generateUniqueBucketName(purpose: string = "storage"): string {
     const randomSuffix = Math.random().toString(36).substring(2, 8);
@@ -92,7 +97,8 @@ export default function StorageBucketView({ projectId, gcloudPath }: StorageBuck
         message: `Found ${mappedBuckets.length} buckets`,
       });
     } catch (error: unknown) {
-      setError(`Failed to list buckets: ${error instanceof Error ? error.message : String(error)}`);
+      const friendly = friendlyErrorMessage(error, "Failed to list buckets");
+      setError(friendly.message);
     } finally {
       setIsLoading(false);
     }
@@ -164,6 +170,14 @@ export default function StorageBucketView({ projectId, gcloudPath }: StorageBuck
   }
 
   function viewBucketObjects(bucketName: string) {
+    CacheManager.saveRecentResource({
+      id: bucketName,
+      type: "storage",
+      name: bucketName,
+      projectId,
+      accessedAt: Date.now(),
+      consoleUrl: `https://console.cloud.google.com/storage/browser/${bucketName}?project=${projectId}`,
+    });
     push(<StorageObjectsView projectId={projectId} gcloudPath={gcloudPath} bucketName={bucketName} />);
   }
 
@@ -263,7 +277,7 @@ export default function StorageBucketView({ projectId, gcloudPath }: StorageBuck
         <Form.Dropdown
           id="location"
           title="Location"
-          defaultValue="us-central1"
+          defaultValue={defaultRegion}
           info="Select the geographic location for your bucket"
         >
           <Form.Dropdown.Section title="Multi-Region">
@@ -308,7 +322,14 @@ export default function StorageBucketView({ projectId, gcloudPath }: StorageBuck
       isLoading={isLoading}
       searchBarPlaceholder="Search buckets..."
       navigationTitle={`Cloud Storage Buckets - ${projectId}`}
-      searchBarAccessory={<ServiceViewBar projectId={projectId} gcloudPath={gcloudPath} serviceName="storage" />}
+      searchBarAccessory={
+        <ServiceViewBar
+          projectId={projectId}
+          gcloudPath={gcloudPath}
+          serviceName="storage"
+          onProjectChange={onProjectChange}
+        />
+      }
       actions={
         <ActionPanel>
           <Action title="Create Bucket" icon={Icon.Plus} onAction={showCreateBucketForm} />
@@ -371,13 +392,13 @@ export default function StorageBucketView({ projectId, gcloudPath }: StorageBuck
                 <ActionPanel.Section title="Bucket Actions">
                   <Action title="View Objects" icon={Icon.List} onAction={() => viewBucketObjects(bucket.name)} />
                   <Action
-                    title="View Iam Permissions (storage)"
+                    title="View Iam Permissions (Storage)"
                     icon={Icon.Key}
                     onAction={() => viewBucketIAM(bucket.name)}
                   />
-                  <Action title="View Iam Members (storage)" icon={Icon.Person} onAction={() => viewIAMMembers()} />
+                  <Action title="View Iam Members (Storage)" icon={Icon.Person} onAction={() => viewIAMMembers()} />
                   <Action
-                    title="View Iam Members by Principal (storage)"
+                    title="View Iam Members by Principal (Storage)"
                     icon={Icon.PersonCircle}
                     onAction={() => viewIAMMembersByPrincipal()}
                   />

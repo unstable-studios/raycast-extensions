@@ -3,11 +3,12 @@
   "name": "say",
   "title": "Say - Text to Speech",
   "type": "module",
-  "description": "Use the macOS built-in TTS (Live Speech) to say the text you provide.",
+  "description": "Read text aloud with the built-in text-to-speech (TTS) voices on Mac and Windows, including selected text, offline with no network needed.",
   "icon": "say-icon.png",
   "author": "litomore",
   "contributors": [
-    "j3lte"
+    "j3lte",
+    "shanto462"
   ],
   "categories": [
     "Communication",
@@ -185,7 +186,8 @@
     "@raycast/utils": "^2.2.2",
     "bplist-parser": "^0.3.2",
     "lodash": "^4.17.23",
-    "mac-say": "^0.3.3"
+    "native-say": "^0.0.4",
+    "raycast-language-detector": "^0.2.4"
   },
   "devDependencies": {
     "@raycast/eslint-config": "^2.1.1",
@@ -197,6 +199,12 @@
     "typescript": "^5.9.3"
   },
   "platforms": [
-    "macOS"
-  ]
+    "macOS",
+    "Windows"
+  ],
+  "overrides": {
+    "brace-expansion@1": "1.1.21",
+    "brace-expansion@2": "2.1.7",
+    "js-yaml@4": "4.3.2"
+  }
 }

@@ -1,22 +1,123 @@
 import { URL } from "url";
-import { runAppleScript } from "@raycast/utils";
+import { lstat, rename, rm, writeFile } from "fs/promises";
+import { homedir } from "os";
+import { dirname, join, resolve } from "path";
+import { execFile } from "child_process";
+import { promisify } from "util";
+import { randomUUID } from "crypto";
+import { BrowserConfig, Profile } from "./types";
 
-export type ChromeTarget = { action: "focus" } | { action: "newTab" } | { action: "openUrl"; url: string };
+import { readChromeLocalState } from "./profiles";
 
-export const ChromeAction = {
-  Focus: { action: "focus" } as ChromeTarget,
-  NewTab: { action: "newTab" } as ChromeTarget,
-  openUrl: (url: string): ChromeTarget => ({ action: "openUrl", url }),
+const execFileAsync = promisify(execFile);
+
+const isProfileOpen = async (profilePath: string) => {
+  try {
+    const { stdout } = await execFileAsync("/usr/sbin/lsof", ["-nP", "-t", "+D", profilePath], { timeout: 10000 });
+    return stdout.trim().length > 0;
+  } catch (error) {
+    const output = error instanceof Error && "stdout" in error ? String(error.stdout) : "";
+    if (output.trim()) return true;
+    const code = error instanceof Error ? (error as { code?: string | number }).code : undefined;
+    if (code === 1 || code === "1") return false;
+    throw new Error("Could not determine whether the Chrome profile is open");
+  }
+};
+
+const writeFileAtomically = async (path: string, text: string) => {
+  const temporaryPath = `${path}.${randomUUID()}.tmp`;
+  try {
+    await writeFile(temporaryPath, text, "utf8");
+    await rename(temporaryPath, path);
+  } finally {
+    await rm(temporaryPath, { force: true }).catch(() => undefined);
+  }
+};
+
+export const deleteChromeProfile = async (profile: Profile, browser: BrowserConfig) => {
+  const dataDirectory = resolve(homedir(), browser.dataPath);
+  const profilePath = resolve(dataDirectory, profile.directory);
+  if (dirname(profilePath) !== dataDirectory) throw new Error("Invalid Chrome profile directory");
+
+  const { path: localStatePath, text: originalLocalStateText, state: localState } = await readChromeLocalState(browser);
+  const infoCache = localState.profile?.info_cache;
+  if (!infoCache || !Object.prototype.hasOwnProperty.call(infoCache, profile.directory)) {
+    throw new Error("Profile no longer exists");
+  }
+  if (Object.keys(infoCache).length === 1) throw new Error("Chrome must keep at least one profile");
+
+  let profileStats;
+  try {
+    profileStats = await lstat(profilePath);
+  } catch (error) {
+    if (!(error instanceof Error) || (error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+  }
+  if (profileStats && !profileStats.isDirectory()) throw new Error("Chrome profile path is not a directory");
+
+  let deletedProfilePath: string | undefined;
+  if (profileStats) {
+    if (await isProfileOpen(profilePath)) throw new Error(`Close the ${profile.name} profile before deleting it`);
+    deletedProfilePath = join(dataDirectory, `.raycast-delete-${randomUUID()}`);
+    await rename(profilePath, deletedProfilePath);
+  }
+
+  try {
+    if (deletedProfilePath && (await isProfileOpen(deletedProfilePath))) {
+      throw new Error(`Close the ${profile.name} profile before deleting it`);
+    }
+    delete infoCache[profile.directory];
+    localState.profile.last_active_profiles = localState.profile.last_active_profiles?.filter(
+      (directory) => directory !== profile.directory,
+    );
+    localState.profile.profiles_order = localState.profile.profiles_order?.filter(
+      (directory) => directory !== profile.directory,
+    );
+    if (localState.profile.last_used === profile.directory) {
+      localState.profile.last_used = Object.keys(infoCache)[0];
+    }
+    await writeFileAtomically(localStatePath, `${JSON.stringify(localState, null, 2)}\n`);
+  } catch (error) {
+    try {
+      if (deletedProfilePath) await rename(deletedProfilePath, profilePath);
+      await writeFileAtomically(localStatePath, originalLocalStateText);
+    } catch {
+      throw new Error("Profile deletion failed and could not be rolled back");
+    }
+    throw error;
+  }
+
+  if (deletedProfilePath) {
+    try {
+      await rm(deletedProfilePath, { recursive: true, force: true });
+    } catch (error) {
+      try {
+        await rename(deletedProfilePath, profilePath);
+        await writeFileAtomically(localStatePath, originalLocalStateText);
+      } catch {
+        throw new Error("Profile deletion failed and could not be rolled back");
+      }
+      throw error;
+    }
+  }
+  return localState;
 };
 
 export const createBookmarkListItem = (url: string, name?: string) => {
-  const urlOrigin = new URL(url).origin;
   const urlToDisplay = url.replace(/(^\w+:|^)\/\//, "");
+  let iconURL: string | undefined;
+  try {
+    const parsed = new URL(url);
+    if (parsed.protocol === "http:" || parsed.protocol === "https:") {
+      iconURL = parsed.origin;
+    }
+  } catch {
+    // opaque or invalid URL; fall through to globe icon
+  }
   return {
     url: url,
     title: name ? name : urlToDisplay,
     subtitle: name ? urlToDisplay : undefined,
-    iconURL: urlOrigin,
+    iconURL,
   };
 };
 
@@ -148,140 +249,6 @@ export const formatAsUrl = (str: string) => {
   }
 };
 
-/**
- * Escapes a string for safe use in AppleScript string literals.
- * Prevents injection attacks by escaping special characters.
- *
- * @param str The string to escape
- * @returns A safely escaped string for AppleScript interpolation
- */
-export const escapeAppleScriptString = (str: string): string => {
-  return str
-    .replace(/\\/g, "\\\\") // Escape backslashes first (must be first!)
-    .replace(/"/g, '\\"') // Escape double quotes
-    .replace(/\n/g, "\\n") // Escape newlines
-    .replace(/\r/g, "\\r") // Escape carriage returns
-    .replace(/\t/g, "\\t"); // Escape tabs
-};
-
-/**
- * Run the script that opens Google Chrome.
- *
- * - `ChromeAction.Focus`: focuses the existing profile window (or opens it if not open)
- * - `ChromeAction.NewTab`: focuses the profile window, then opens a new blank tab
- * - `ChromeAction.openUrl(url)`: focuses the profile window, then opens the URL in a new tab
- *
- * @param profile The Chrome profile to open
- * @param target The action to perform
- * @param willOpen Function to run before opening Google Chrome
- */
-export const openGoogleChrome = async (
-  profile: { name: string; directory: string },
-  target: ChromeTarget,
-  willOpen: () => Promise<void>,
-) => {
-  const action = target.action;
-  const url = action === "openUrl" ? target.url : undefined;
-
-  // Escape all user-controlled input to prevent AppleScript injection
-  const escapedProfileName = escapeAppleScriptString(profile.name);
-  const escapedUrl = url ? escapeAppleScriptString(url) : undefined;
-
-  // Use menu bar item 8 for Profiles menu (language-independent position)
-  // Chrome menu bar: 1=Apple, 2=Chrome, 3=File, 4=Edit, 5=View, 6=History, 7=Bookmarks, 8=Profiles, 9=Tab, 10=Window, 11=Help
-  const script = `
-    tell application "Google Chrome" to activate
-    tell application "System Events"
-      tell process "Google Chrome"
-        -- Focus the profile window via Profiles menu (menu bar item 8, language-independent)
-        set profileMenu to menu 1 of menu bar item 8 of menu bar 1
-        set menuItems to name of menu items of profileMenu
-
-        if "${escapedProfileName}" is in menuItems then
-          click menu item "${escapedProfileName}" of profileMenu
-        else
-          set foundMatch to false
-          repeat with menuItemName in menuItems
-            if menuItemName is not missing value then
-              if menuItemName contains "${escapedProfileName}" then
-                click menu item menuItemName of profileMenu
-                set foundMatch to true
-                exit repeat
-              end if
-            end if
-          end repeat
-
-          if foundMatch is false then
-            error "Profile not found in menu"
-          end if
-        end if
-      end tell
-    end tell
-
-    delay 0.3
-
-    ${
-      action === "newTab"
-        ? `
-    tell application "Google Chrome"
-      set currentURL to URL of active tab of front window
-      -- Check if current tab is already a new tab
-      if currentURL is not "chrome://newtab/" then
-        make new tab at end of tabs of front window
-      end if
-    end tell
-    `
-        : ""
-    }
-
-    ${
-      escapedUrl
-        ? `
-    tell application "Google Chrome"
-      set targetURL to "${escapedUrl}"
-      set tabCount to count of tabs of front window
-      set foundTab to false
-      repeat with t from 1 to tabCount
-        if URL of tab t of front window is targetURL then
-          set active tab index of front window to t
-          set foundTab to true
-          exit repeat
-        end if
-      end repeat
-
-      if foundTab is false then
-        open location targetURL
-      end if
-    end tell
-    `
-        : ""
-    }
-  `;
-
-  try {
-    await willOpen();
-    await runAppleScript(script);
-    return;
-  } catch (error) {
-    // If the Profiles menu approach fails, fall back to the shell script method
-    console.error("Profiles menu approach failed, falling back to shell script:", error);
-  }
-
-  // Fallback: use shell script to open Chrome with profile directory
-  const fallbackUrl = action === "focus" ? "about:blank" : url || "about:blank";
-  const escapedProfileDirectory = escapeAppleScriptString(profile.directory);
-  const escapedFallbackUrl = escapeAppleScriptString(fallbackUrl);
-  const fallbackScript = `
-    set theAppPath to quoted form of "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"
-    set theProfile to quoted form of "${escapedProfileDirectory}"
-    set theLink to quoted form of "${escapedFallbackUrl}"
-    do shell script theAppPath & " --profile-directory=" & theProfile & " " & theLink
-  `;
-
-  try {
-    await willOpen();
-    await runAppleScript(fallbackScript);
-  } catch (error) {
-    // Handle errors silently
-  }
-};
+export type { ChromeTarget } from "./chrome";
+export { ChromeAction, openGoogleChrome } from "./chrome";
+export { readChromeLocalState } from "./profiles";

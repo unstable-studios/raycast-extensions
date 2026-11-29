@@ -10,8 +10,10 @@ import {
   openExtensionPreferences,
   Keyboard,
 } from "@raycast/api";
+import React from "react";
 
 import { NotificationResult } from "./api/getNotifications";
+import { markInboxNotificationAsRead } from "./api/inboxNotifications";
 import { updateNotification } from "./api/updateNotification";
 import View from "./components/View";
 import { getNotificationMenuBarTitle, getNotificationURL } from "./helpers/notifications";
@@ -21,17 +23,25 @@ import useNotifications from "./hooks/useNotifications";
 const preferences = getPreferenceValues<Preferences.UnreadNotifications>();
 
 function UnreadNotifications() {
-  const { isLoadingNotifications, unreadNotifications, urlKey, mutateNotifications } = useNotifications();
+  const { isLoadingNotifications, unreadNotifications, urlKey, mutateNotifications } = useNotifications(
+    preferences.groupNotifications,
+  );
+
+  function markAsRead(id: string, readAt: Date) {
+    return preferences.groupNotifications ? markInboxNotificationAsRead(id) : updateNotification({ id, readAt });
+  }
 
   async function markNotificationAsRead(notification: NotificationResult) {
-    await mutateNotifications(updateNotification({ id: notification.id, readAt: new Date() }), {
+    await mutateNotifications(markAsRead(notification.id, new Date()), {
       optimisticUpdate(data) {
         if (!data) {
           return data;
         }
         return {
           ...data,
-          notifications: data?.notifications?.map((x) => (x.id === notification.id ? { ...x, readAt: new Date() } : x)),
+          notifications: preferences.groupNotifications
+            ? data.notifications?.filter((x) => x.id !== notification.id)
+            : data.notifications?.map((x) => (x.id === notification.id ? { ...x, readAt: new Date() } : x)),
         };
       },
       shouldRevalidateAfter: true,
@@ -64,7 +74,7 @@ function UnreadNotifications() {
     const readAt = new Date();
 
     await mutateNotifications(
-      Promise.all(unreadNotifications.map((notification) => updateNotification({ id: notification.id, readAt }))),
+      Promise.all(unreadNotifications.map((notification) => markAsRead(notification.id, readAt))),
       {
         optimisticUpdate(data) {
           if (!data) {
@@ -72,7 +82,9 @@ function UnreadNotifications() {
           }
           return {
             ...data,
-            notifications: data?.notifications?.map((x) => (x.readAt ? x : { ...x, readAt })),
+            notifications: preferences.groupNotifications
+              ? []
+              : data.notifications?.map((x) => (x.readAt ? x : { ...x, readAt })),
           };
         },
         shouldRevalidateAfter: true,
@@ -170,10 +182,41 @@ function UnreadNotifications() {
   );
 }
 
+/**
+ * Catches "OAuth request creation is not available when command is launched in background".
+ * This happens when the menu bar command refreshes in the background and the user hasn't
+ * signed in yet. Returning null hides the menu bar icon rather than showing a red triangle.
+ */
+class BackgroundAuthBoundary extends React.Component<{ children: React.ReactNode }, { error: Error | null }> {
+  constructor(props: { children: React.ReactNode }) {
+    super(props);
+    this.state = { error: null };
+  }
+
+  static getDerivedStateFromError(error: Error) {
+    return { error };
+  }
+
+  render() {
+    const { error } = this.state;
+    if (!error) return this.props.children;
+
+    if (error.message.includes("OAuth request creation is not available when command is launched in background")) {
+      return null;
+    }
+
+    // Re-throwing inside render() delegates to the next parent error boundary (Raycast's
+    // top-level handler). This is intentional: only the background OAuth error is silenced.
+    throw error;
+  }
+}
+
 export default function Command() {
   return (
-    <View>
-      <UnreadNotifications />
-    </View>
+    <BackgroundAuthBoundary>
+      <View>
+        <UnreadNotifications />
+      </View>
+    </BackgroundAuthBoundary>
   );
 }

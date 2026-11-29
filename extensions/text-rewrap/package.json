@@ -3,7 +3,7 @@
   "name": "text-rewrap",
   "title": "Text Rewrap",
   "version": "0.0.0",
-  "description": "Rewraps Text at a given width",
+  "description": "Rewrap or unwrap text at a chosen line width, like 80 characters, from your clipboard, selection or a form, for git commits and Markdown.",
   "icon": "text-rewrap.png",
   "author": "rembridge",
   "platforms": [
@@ -64,7 +64,7 @@
     "eslint": "^9.22.0",
     "prettier": "^3.5.3",
     "typescript": "^5.8.2",
-    "vitest": "^4.0.14"
+    "vitest": "^4.1.0"
   },
   "scripts": {
     "build": "ray build",

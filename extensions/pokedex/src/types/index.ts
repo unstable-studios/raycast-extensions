@@ -132,6 +132,10 @@ export interface PokemonDexNumber {
 }
 
 export interface Pokedex {
+  id: number;
+  name: string;
+  is_main_series: boolean;
+  pokedexnames: Name[];
   pokedexversiongroups: PokedexVersionGroup[];
 }
 
@@ -153,6 +157,7 @@ export interface EvolutionSpecies {
 
 export interface PokemonSpeciesName extends Name {
   genus: string;
+  name: string;
   language_id: number;
 }
 
@@ -171,13 +176,17 @@ export interface PokemonForm {
   weight: number;
   pokemonforms: PokemonFormType[];
   pokemonabilities: PokemonAbility[];
+  pokemonstats: PokemonStat[];
   pokemontypes: PokemonType[];
 }
 
 export interface PokemonFormType {
   form_name: string;
   pokemon_id: number;
+  is_mega: boolean;
+  variety: boolean;
   pokemonformnames: PokemonFormName[];
+  pokemonformtypes: PokemonType[];
 }
 
 export interface PokemonFormName {
@@ -250,20 +259,6 @@ export interface Move {
   pokemonmoves: PokemonMove[];
 }
 
-export interface TypeChartType {
-  id: number;
-  name: string;
-  typenames: Name[];
-  typeefficacies: {
-    damage_factor: number;
-    target_type_id: number;
-    target_type: {
-      name: string;
-      typenames: Name[];
-    };
-  }[];
-}
-
 export interface Nature {
   id: number;
   name: string;
@@ -278,4 +273,45 @@ export interface Nature {
     name: string;
     statnames: Name[];
   } | null;
+}
+
+export interface Item {
+  id: number;
+  name: string;
+  itemnames: Name[];
+  itemcategory: ItemCategory;
+  itemeffecttexts: Effect[];
+  itemflavortexts: FlavorText[];
+  itemprices: ItemPrice[];
+}
+
+export interface ItemCategory {
+  name: string;
+  item_pocket_id: number;
+  itemcategorynames: Name[];
+  itempocket: ItemPocket;
+}
+
+export interface ItemPocket {
+  name: string;
+  itempocketnames: Name[];
+}
+
+export interface ItemPrice {
+  purchase_price: number;
+  sell_price: number;
+  currency_id: number;
+  currency: Currency;
+  versiongroup: VersionGroup;
+}
+
+export interface Currency {
+  name: string;
+  currencynames: Name[];
+}
+
+export interface PokemonDex {
+  pokedex_number: number;
+  pokemon_species_id: number;
+  pokemonspecy: PokemonSpecies;
 }

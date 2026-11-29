@@ -1,7 +1,9 @@
 import { getErrorMessage } from "../helpers/getError";
 import { getSpotifyClient } from "../helpers/withSpotifyClient";
+import { DevicesObject } from "../helpers/spotify.api";
+import { transfersMade } from "./transferMyPlayback";
 
-export async function getMyDevices() {
+async function _getMyDevices() {
   const { spotifyClient } = getSpotifyClient();
 
   try {
@@ -12,4 +14,15 @@ export async function getMyDevices() {
     console.log("getMyDevices.ts Error:", error);
     throw new Error(error);
   }
+}
+
+// Not cached: playback moves to another device from anywhere, and a list from before would show the device it left,
+// or have Play move it back there.
+export async function getMyDevices(): Promise<DevicesObject> {
+  const transfers = transfersMade();
+  const answer = _getMyDevices();
+  await answer.catch(() => undefined);
+  // Spotify may have answered a request sent before playback moved to another device here from before, with the
+  // devices or an error, so ask again.
+  return transfersMade() === transfers ? answer : getMyDevices();
 }

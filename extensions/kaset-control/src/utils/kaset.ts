@@ -1,5 +1,19 @@
 import { runAppleScript } from "@raycast/utils";
-import { showHUD, showToast, Toast, open } from "@raycast/api";
+import { LocalStorage, showHUD, showToast, Toast, open } from "@raycast/api";
+import { mergeRecent, isPlaceholderTrack, type RecentTrack } from "./history";
+import {
+  buildAddToQueue,
+  buildPlayTrackAtIndex,
+  buildPlayVideos,
+  buildRemoveFromQueue,
+  isValidVideoId,
+  parsePlayQueue,
+  type PlayQueue,
+} from "./queue";
+
+// Re-export the pure queue helpers so callers can keep importing from ./kaset.
+export * from "./queue";
+export * from "./history";
 
 // Player state types
 export type PlayerState = "playing" | "paused" | "stopped";
@@ -27,6 +41,21 @@ export interface KasetState {
   currentTrack: Track | null;
   likeStatus: LikeStatus;
 }
+
+// Search lives in ./search; re-exported here so existing imports keep working
+// until play-song.tsx switches over (Task 5).
+export {
+  searchYouTubeMusic,
+  searchYouTubeMusic as searchSongs,
+  searchYouTube,
+  mergeSearchResults,
+} from "./search";
+export type {
+  SongResult,
+  SongResult as SearchSong,
+  VideoResult,
+  SearchResult,
+} from "./search";
 
 // Check if Kaset is running
 export async function isKasetRunning(): Promise<boolean> {
@@ -109,14 +138,14 @@ async function getPlayerInfo(): Promise<KasetState | null> {
 export async function play(): Promise<void> {
   if (!(await ensureKasetRunning())) return;
   await runAppleScript(`tell application "Kaset" to play`);
-  await showHUD("▶️ Playing");
+  await showHUD("Playing");
 }
 
 // Pause
 export async function pause(): Promise<void> {
   if (!(await ensureKasetRunning())) return;
   await runAppleScript(`tell application "Kaset" to pause`);
-  await showHUD("⏸️ Paused");
+  await showHUD("Paused");
 }
 
 // Toggle play/pause
@@ -124,21 +153,59 @@ export async function playPause(): Promise<void> {
   if (!(await ensureKasetRunning())) return;
   const state = await getPlayerInfo();
   await runAppleScript(`tell application "Kaset" to playpause`);
-  await showHUD(state?.playerState === "playing" ? "⏸️ Paused" : "▶️ Playing");
+  await showHUD(state?.playerState === "playing" ? "Paused" : "Playing");
+}
+
+// Play a specific YouTube video by video ID
+export async function playVideo(videoId: string): Promise<void> {
+  const normalizedId = videoId.trim();
+  if (!/^[a-zA-Z0-9_-]{6,}$/.test(normalizedId)) {
+    await showToast({
+      style: Toast.Style.Failure,
+      title: "Invalid video ID",
+      message: "Please provide a valid YouTube video ID",
+    });
+    return;
+  }
+
+  if (!(await ensureKasetRunning())) return;
+  await runAppleScript(
+    `tell application "Kaset" to play video "${normalizedId}"`,
+  );
+  await showHUD("Playing selected song");
+}
+
+// Play a regular YouTube video in Kaset (docs route these via `open -a Kaset`)
+export async function playYouTubeVideo(videoId: string): Promise<void> {
+  const normalizedId = videoId.trim();
+  if (!isValidVideoId(normalizedId)) {
+    await showToast({
+      style: Toast.Style.Failure,
+      title: "Invalid video ID",
+      message: "Please provide a valid YouTube video ID",
+    });
+    return;
+  }
+
+  if (!(await ensureKasetRunning())) return;
+  await runAppleScript(
+    `do shell script "open -a Kaset " & quoted form of "https://youtu.be/${normalizedId}"`,
+  );
+  await showHUD("Playing video");
 }
 
 // Next track
 export async function nextTrack(): Promise<void> {
   if (!(await ensureKasetRunning())) return;
   await runAppleScript(`tell application "Kaset" to next track`);
-  await showHUD("⏭️ Next Track");
+  await showHUD("Next Track");
 }
 
 // Previous track
 export async function previousTrack(): Promise<void> {
   if (!(await ensureKasetRunning())) return;
   await runAppleScript(`tell application "Kaset" to previous track`);
-  await showHUD("⏮️ Previous Track");
+  await showHUD("Previous Track");
 }
 
 // Set volume (0-100)
@@ -148,7 +215,7 @@ export async function setVolume(volume: number): Promise<void> {
   await runAppleScript(
     `tell application "Kaset" to set volume ${clampedVolume}`,
   );
-  await showHUD(`🔊 Volume: ${clampedVolume}%`);
+  await showHUD(`Volume: ${clampedVolume}%`);
 }
 
 // Get volume
@@ -163,7 +230,7 @@ export async function toggleShuffle(): Promise<void> {
   const stateBefore = await getPlayerInfo();
   await runAppleScript(`tell application "Kaset" to toggle shuffle`);
   // State flips, so show opposite of what it was
-  await showHUD(stateBefore?.shuffling ? "➡️ Shuffle Off" : "🔀 Shuffle On");
+  await showHUD(stateBefore?.shuffling ? "Shuffle Off" : "Shuffle On");
 }
 
 // Cycle repeat mode
@@ -178,7 +245,7 @@ export async function cycleRepeat(): Promise<void> {
       : stateBefore?.repeating === "all"
         ? "One"
         : "Off";
-  await showHUD(`🔁 Repeat: ${nextMode}`);
+  await showHUD(`Repeat: ${nextMode}`);
 }
 
 // Toggle mute
@@ -186,7 +253,7 @@ export async function toggleMute(): Promise<void> {
   if (!(await ensureKasetRunning())) return;
   const stateBefore = await getPlayerInfo();
   await runAppleScript(`tell application "Kaset" to toggle mute`);
-  await showHUD(stateBefore?.muted ? "🔊 Unmuted" : "🔇 Muted");
+  await showHUD(stateBefore?.muted ? "Unmuted" : "Muted");
 }
 
 // Get player state
@@ -247,9 +314,7 @@ export async function likeTrack(): Promise<void> {
   if (!(await ensureKasetRunning())) return;
   const stateBefore = await getPlayerInfo();
   await runAppleScript(`tell application "Kaset" to like track`);
-  await showHUD(
-    stateBefore?.likeStatus === "liked" ? "👍 Unliked" : "👍 Liked",
-  );
+  await showHUD(stateBefore?.likeStatus === "liked" ? "Unliked" : "Liked");
 }
 
 // Dislike track (toggle)
@@ -258,8 +323,88 @@ export async function dislikeTrack(): Promise<void> {
   const stateBefore = await getPlayerInfo();
   await runAppleScript(`tell application "Kaset" to dislike track`);
   await showHUD(
-    stateBefore?.likeStatus === "disliked" ? "👎 Undisliked" : "👎 Disliked",
+    stateBefore?.likeStatus === "disliked" ? "Undisliked" : "Disliked",
   );
+}
+
+// --- Queue commands (Kaset >= 0.14.2) ---
+
+// Get the current play queue
+export async function getPlayQueue(): Promise<PlayQueue | null> {
+  if (!(await isKasetRunning())) return null;
+
+  try {
+    const result = await runAppleScript(
+      `tell application "Kaset" to get play queue`,
+    );
+    if (!result || result === "{}") return null;
+    return parsePlayQueue(result);
+  } catch (e) {
+    console.error("Failed to get play queue:", e);
+    return null;
+  }
+}
+
+// Play a queue item by its 1-based index
+export async function playTrackAtIndex(index: number): Promise<void> {
+  if (!(await ensureKasetRunning())) return;
+  await runAppleScript(buildPlayTrackAtIndex(index));
+  await showHUD("Playing queue item");
+}
+
+// Remove a video's entries from the queue (Kaset keeps the playing copy)
+export async function removeFromQueue(id: string): Promise<void> {
+  if (!(await ensureKasetRunning())) return;
+  try {
+    await runAppleScript(buildRemoveFromQueue(id));
+  } catch (error) {
+    // Kaset raises when there is nothing to remove, or when the only match is
+    // the track that is playing. Surface its reason instead of a raw failure.
+    await showToast({
+      style: Toast.Style.Failure,
+      title: "Could not remove from queue",
+      message: error instanceof Error ? error.message : String(error),
+    });
+    return;
+  }
+  await showHUD("Removed from queue");
+}
+
+// Append video IDs to the queue, or insert them after the current track
+export async function addToQueue(ids: string[], next = false): Promise<void> {
+  if (!(await ensureKasetRunning())) return;
+
+  const valid = ids.filter(isValidVideoId);
+  if (valid.length === 0) {
+    await showToast({
+      style: Toast.Style.Failure,
+      title: "Invalid video ID",
+    });
+    return;
+  }
+
+  await runAppleScript(buildAddToQueue(valid, next));
+  await showHUD(next ? "Playing next" : "Added to queue");
+}
+
+// Replace the queue with these video IDs and start playing
+export async function playVideos(
+  ids: string[],
+  startingAt?: number,
+): Promise<void> {
+  if (!(await ensureKasetRunning())) return;
+
+  const valid = ids.filter(isValidVideoId);
+  if (valid.length === 0) {
+    await showToast({
+      style: Toast.Style.Failure,
+      title: "Invalid video ID",
+    });
+    return;
+  }
+
+  await runAppleScript(buildPlayVideos(valid, startingAt));
+  await showHUD("Playing");
 }
 
 // Format seconds to MM:SS
@@ -267,4 +412,71 @@ export function formatTime(seconds: number): string {
   const mins = Math.floor(seconds / 60);
   const secs = Math.floor(seconds % 60);
   return `${mins}:${secs.toString().padStart(2, "0")}`;
+}
+
+// --- Recent-played log (forward-only, stored in LocalStorage) ---
+
+const RECENT_KEY = "kaset-recently-played";
+
+export async function recordPlayed(track: Track): Promise<void> {
+  const raw = await LocalStorage.getItem<string>(RECENT_KEY);
+  let prev: RecentTrack[] = [];
+  if (raw) {
+    try {
+      prev = JSON.parse(raw) as RecentTrack[];
+    } catch {
+      prev = [];
+    }
+  }
+  if (prev[0]?.id === track.id) return;
+  await LocalStorage.setItem(
+    RECENT_KEY,
+    JSON.stringify(mergeRecent(prev, track, Date.now())),
+  );
+}
+
+export async function getRecent(): Promise<RecentTrack[]> {
+  const raw = await LocalStorage.getItem<string>(RECENT_KEY);
+  if (!raw) return [];
+  try {
+    // Filter on read as well, so placeholders logged by earlier versions vanish
+    // instead of lingering until they age out.
+    return (JSON.parse(raw) as RecentTrack[]).filter(
+      (entry) => !isPlaceholderTrack(entry),
+    );
+  } catch {
+    return [];
+  }
+}
+
+// Record a search result when the user plays it, so history does not depend on
+// the background recorder or the menu bar.
+const NOW_PLAYING_KEY = "kaset-now-playing";
+
+// A song enters the history only once it has stopped playing: remember the
+// current track and record the previous one when the track changes.
+export async function recordFinishedTrack(
+  current: Track | null,
+): Promise<void> {
+  // Kaset briefly reports an ID-only placeholder titled "Loading..." before the
+  // real metadata lands; logging it would add a junk row to the history.
+  if (current && isPlaceholderTrack(current)) return;
+
+  const raw = await LocalStorage.getItem<string>(NOW_PLAYING_KEY);
+  let previous: Track | null = null;
+  if (raw) {
+    try {
+      previous = JSON.parse(raw) as Track;
+    } catch {
+      previous = null;
+    }
+  }
+
+  if (current) {
+    await LocalStorage.setItem(NOW_PLAYING_KEY, JSON.stringify(current));
+  }
+
+  if (previous && previous.id !== current?.id) {
+    await recordPlayed(previous);
+  }
 }

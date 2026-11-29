@@ -2,14 +2,15 @@
   "$schema": "https://www.raycast.com/schemas/extension.json",
   "name": "remember-the-date",
   "title": "Remember the Date",
-  "description": "Creates and shows the most important date which should be remembered.",
+  "description": "Save important dates and countdowns, see the next one and all upcoming dates in the menu bar, and manage dates with AI.",
   "icon": "icon.png",
   "author": "pernielsentikaer",
   "contributors": [
     "samuelkraft",
     "ridemountainpig",
     "aryan_thatte",
-    "0xdhrv"
+    "0xdhrv",
+    "atsushi_kawamura"
   ],
   "license": "MIT",
   "type": "module",
@@ -479,7 +480,7 @@
     "eslint": "^9.22.0",
     "prettier": "^3.5.3",
     "typescript": "^5.8.2",
-    "vitest": "^4.0.18"
+    "vitest": "^4.1.0"
   },
   "scripts": {
     "build": "ray build",

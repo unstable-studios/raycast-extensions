@@ -86,10 +86,11 @@ const fetchUsageLimit = async () => {
   const token = await getClaudeAccessToken();
   if (!token) return null;
 
-  const data = await fetchClaudeUsageLimits(token);
-  if (!data) return null;
+  const result = await fetchClaudeUsageLimits(token);
+  if (result.status !== "ok") return null;
 
-  return Math.round(data.five_hour.utilization * 10) / 10;
+  const window = result.data.five_hour ?? result.data.seven_day;
+  return window ? Math.round(window.utilization * 10) / 10 : null;
 };
 
 export default async function Command() {

@@ -20,15 +20,17 @@ import { maskEmailIfEnabled } from "../../utils/maskSensitiveData";
 import { StreamerModeAction } from "../../components/StreamerModeAction";
 import { ApiErrorView } from "../../components/ApiErrorView";
 import { CloudShellAction } from "../../components/CloudShellAction";
+import { friendlyErrorMessage } from "../../utils/errorMessages";
 
 interface IAMViewProps {
   projectId: string;
   gcloudPath: string;
   resourceName?: string;
   resourceType?: string;
+  onProjectChange?: (projectId: string) => void;
 }
 
-export default function IAMView({ projectId, gcloudPath, resourceName, resourceType }: IAMViewProps) {
+export default function IAMView({ projectId, gcloudPath, resourceName, resourceType, onProjectChange }: IAMViewProps) {
   const [isLoading, setIsLoading] = useState(true);
   const [principals, setPrincipals] = useState<IAMPrincipal[]>([]);
   const [searchText, setSearchText] = useState("");
@@ -104,16 +106,17 @@ export default function IAMView({ projectId, gcloudPath, resourceName, resourceT
       }
     } catch (error) {
       console.error("Error fetching IAM policy:", error);
-      setError("Failed to fetch IAM policy");
 
       if (loadingToast) {
         loadingToast.hide();
       }
 
+      const friendly = friendlyErrorMessage(error, "Failed to fetch IAM policy");
+      setError(friendly.message);
       showToast({
         style: Toast.Style.Failure,
-        title: "Failed to fetch IAM policy",
-        message: error instanceof Error ? error.message : "Unknown error",
+        title: friendly.title,
+        message: friendly.message,
       });
     } finally {
       setIsLoading(false);
@@ -671,16 +674,21 @@ ${resourceName ? `- Resource Name: ${resourceName}` : "- No specific resource na
       searchBarAccessory={
         <QuickProjectSwitcher
           gcloudPath={gcloudPath}
+          currentProjectId={projectId}
           onProjectSelect={(selectedProjectId) => {
             if (selectedProjectId !== projectId) {
-              push(
-                <IAMView
-                  projectId={selectedProjectId}
-                  gcloudPath={gcloudPath}
-                  resourceType={resourceType}
-                  resourceName={resourceName}
-                />,
-              );
+              if (onProjectChange && !resourceName) {
+                onProjectChange(selectedProjectId);
+              } else {
+                push(
+                  <IAMView
+                    projectId={selectedProjectId}
+                    gcloudPath={gcloudPath}
+                    resourceType={resourceType}
+                    resourceName={resourceName}
+                  />,
+                );
+              }
             }
           }}
         />
