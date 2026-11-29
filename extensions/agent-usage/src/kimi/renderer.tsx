@@ -1,56 +1,80 @@
 import { List } from "@raycast/api";
-import { KimiUsage, KimiError } from "./types";
-import { formatResetTime } from "./fetcher";
-import { formatRemainingPercent } from "./percentage";
-import { renderErrorDetail, renderNoDataDetail, getLoadingAccessory, getNoDataAccessory } from "../agents/ui";
+
+import { formatResetTime } from "../agents/format.ts";
+import { toDisplayPercent, type PercentageDisplayMode } from "../agents/percentage-display.ts";
+import type { Accessory } from "../agents/types.ts";
+import {
+  renderErrorOrNoData,
+  formatErrorOrNoData,
+  getLoadingAccessory,
+  getNoDataAccessory,
+  getPercentageDisplayMode,
+  generatePieIcon,
+  generateAsciiBar,
+} from "../agents/ui.tsx";
+import { formatRemainingPercent, formatPercentShort, getRemainingPercentOrNull } from "./percentage.ts";
+import type { KimiUsage, KimiError } from "./types.ts";
 
 export function formatKimiUsageText(usage: KimiUsage | null, error: KimiError | null): string {
-  if (error) {
-    return `Kimi Usage\nStatus: Error\nType: ${error.type}\nMessage: ${error.message}`;
-  }
-  if (!usage) {
-    return "Kimi Usage\nStatus: No data available";
-  }
+  const fallback = formatErrorOrNoData("Kimi", usage, error);
+  if (fallback !== null) return fallback;
+  const u = usage as KimiUsage;
+  const mode = getPercentageDisplayMode();
 
+  const remainPct = getRemainingPercentOrNull(u.remaining, u.limit);
   let text = `Kimi Usage`;
-  text += `\n\nWeekly Limit: ${usage.weeklyUsage.remaining}/${usage.weeklyUsage.limit}`;
-  text += `\nResets In: ${formatResetTime(usage.weeklyUsage.resetTime)}`;
-  text += `\n\nRate Limit (${usage.rateLimit.windowMinutes}m): ${usage.rateLimit.remaining}/${usage.rateLimit.limit}`;
-  text += `\nResets In: ${formatResetTime(usage.rateLimit.resetTime)}`;
+  text += `\n\nQuota: ${u.remaining}/${u.limit}`;
+  if (remainPct !== null) {
+    text += `\n${generateAsciiBar(toDisplayPercent(remainPct, mode))}`;
+  }
+  text += `\nResets In: ${formatResetTime(u.resetTime)}`;
+
+  if (u.rateLimit) {
+    const ratePct = getRemainingPercentOrNull(u.rateLimit.remaining, u.rateLimit.limit);
+    text += `\n\nRate Limit (${u.rateLimit.windowMinutes}m): ${u.rateLimit.remaining}/${u.rateLimit.limit}`;
+    if (ratePct !== null) {
+      text += `\n${generateAsciiBar(toDisplayPercent(ratePct, mode))}`;
+    }
+    text += `\nResets In: ${formatResetTime(u.rateLimit.resetTime)}`;
+  }
 
   return text;
 }
 
+/** "▰▰▰▱▱▱ 58% remaining", or just "--" when the quota is unknown. */
+function formatQuotaLabel(remaining: number, limit: number, mode: PercentageDisplayMode): string {
+  const label = formatRemainingPercent(remaining, limit, mode);
+  const percentRemaining = getRemainingPercentOrNull(remaining, limit);
+  if (percentRemaining === null) return label;
+  return `${generateAsciiBar(toDisplayPercent(percentRemaining, mode))} ${label}`;
+}
+
 export function renderKimiDetail(usage: KimiUsage | null, error: KimiError | null): React.ReactNode {
-  if (error) {
-    return renderErrorDetail(error);
-  }
-
-  if (!usage) {
-    return renderNoDataDetail();
-  }
-
-  const ratePercent = formatRemainingPercent(usage.rateLimit.remaining, usage.rateLimit.limit);
-  const weeklyPercent = formatRemainingPercent(usage.weeklyUsage.remaining, usage.weeklyUsage.limit);
+  const fallback = renderErrorOrNoData(usage, error);
+  if (fallback !== null) return fallback;
+  const u = usage as KimiUsage;
+  const mode = getPercentageDisplayMode();
 
   return (
     <List.Item.Detail.Metadata>
-      <List.Item.Detail.Metadata.Label title={`Rate Limit (${usage.rateLimit.windowMinutes}m)`} text={ratePercent} />
-      <List.Item.Detail.Metadata.Label title="Resets In" text={formatResetTime(usage.rateLimit.resetTime)} />
+      <List.Item.Detail.Metadata.Label title="Quota" text={formatQuotaLabel(u.remaining, u.limit, mode)} />
+      <List.Item.Detail.Metadata.Label title="Resets In" text={formatResetTime(u.resetTime)} />
 
-      <List.Item.Detail.Metadata.Separator />
-
-      <List.Item.Detail.Metadata.Label title="Weekly Limit" text={weeklyPercent} />
-      <List.Item.Detail.Metadata.Label title="Resets In" text={formatResetTime(usage.weeklyUsage.resetTime)} />
+      {u.rateLimit && (
+        <>
+          <List.Item.Detail.Metadata.Separator />
+          <List.Item.Detail.Metadata.Label
+            title={`Rate Limit (${u.rateLimit.windowMinutes}m)`}
+            text={formatQuotaLabel(u.rateLimit.remaining, u.rateLimit.limit, mode)}
+          />
+          <List.Item.Detail.Metadata.Label title="Resets In" text={formatResetTime(u.rateLimit.resetTime)} />
+        </>
+      )}
     </List.Item.Detail.Metadata>
   );
 }
 
-export function getKimiAccessory(
-  usage: KimiUsage | null,
-  error: KimiError | null,
-  isLoading: boolean,
-): { text: string; tooltip?: string } {
+export function getKimiAccessory(usage: KimiUsage | null, error: KimiError | null, isLoading: boolean): Accessory {
   if (isLoading) {
     return getLoadingAccessory("Kimi");
   }
@@ -72,10 +96,18 @@ export function getKimiAccessory(
     return getNoDataAccessory();
   }
 
-  const ratePercent = formatRemainingPercent(usage.rateLimit.remaining, usage.rateLimit.limit);
+  const { remaining, limit } = usage;
+  const percentRemaining = getRemainingPercentOrNull(remaining, limit);
+  const tooltipParts = [`Quota: ${remaining}/${limit}`];
+  if (usage.rateLimit) {
+    tooltipParts.push(
+      `Rate (${usage.rateLimit.windowMinutes}m): ${usage.rateLimit.remaining}/${usage.rateLimit.limit}`,
+    );
+  }
 
   return {
-    text: ratePercent,
-    tooltip: `Rate (${usage.rateLimit.windowMinutes}m): ${usage.rateLimit.remaining}/${usage.rateLimit.limit} | Weekly: ${usage.weeklyUsage.remaining}/${usage.weeklyUsage.limit}`,
+    icon: percentRemaining !== null ? generatePieIcon(percentRemaining) : undefined,
+    text: formatPercentShort(remaining, limit, getPercentageDisplayMode()),
+    tooltip: tooltipParts.join(" | "),
   };
 }

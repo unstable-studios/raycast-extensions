@@ -4,7 +4,8 @@ import { useState } from "react";
 import { ListEmptyView } from "./components/ListEmptyView";
 import { RecentSearchListItem } from "./components/RecentSearchListItem";
 import { SuggestionListItem } from "./components/SuggestionListItem";
-import { MARKETPLACE_IDS, MAX_RECENT_SEARCHES } from "./constants";
+import { MARKETPLACE_IDS, RECENT_SEARCHES_KEY } from "./constants";
+import { addRecentSearch } from "./search";
 
 interface Preferences {
   top_level_domain: string;
@@ -16,24 +17,25 @@ interface AutocompleteResponse {
 
 export default function Command() {
   const [searchText, setSearchText] = useState("");
-  const [recentSearches, setRecentSearches] = useCachedState<string[]>("recentSearches", []);
+  const [recentSearches, setRecentSearches] = useCachedState<string[]>(RECENT_SEARCHES_KEY, []);
 
   const preferences: Preferences = getPreferenceValues();
   const tld = preferences.top_level_domain;
   const mid = MARKETPLACE_IDS[tld];
 
-  const url = `https://completion.amazon.${tld}/api/2017/suggestions?alias=aps&mid=${mid}&prefix=${encodeURIComponent(
-    searchText,
-  )}`;
+  const url = `https://www.amazon.${tld}/suggestions?alias=aps&mid=${mid}&prefix=${encodeURIComponent(searchText)}`;
 
   const { isLoading, data } = useFetch<AutocompleteResponse>(url, {
     execute: searchText.length > 0,
     keepPreviousData: true,
+    parseResponse: async (response): Promise<AutocompleteResponse> => {
+      if (response.status >= 500) return { suggestions: [] };
+      return response.json() as Promise<AutocompleteResponse>;
+    },
   });
 
   const handleSearchOpen = (text: string) => {
-    const updatedSearches = [text, ...recentSearches.filter((item) => item !== text)].slice(0, MAX_RECENT_SEARCHES);
-    setRecentSearches(updatedSearches);
+    setRecentSearches((searches) => addRecentSearch(searches, text));
   };
 
   const handleRemoveSearchItem = (text: string) => {
@@ -65,7 +67,7 @@ export default function Command() {
   return (
     <List
       isLoading={isLoading}
-      searchBarPlaceholder="Search Amazon..."
+      searchBarPlaceholder="Search Amazon"
       searchText={searchText}
       onSearchTextChange={setSearchText}
       throttle

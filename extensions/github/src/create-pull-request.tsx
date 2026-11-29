@@ -1,10 +1,23 @@
-import { Action, ActionPanel, Clipboard, Form, Icon, Image, Toast, showToast, useNavigation } from "@raycast/api";
+import {
+  Action,
+  ActionPanel,
+  Clipboard,
+  Form,
+  Icon,
+  Image,
+  Keyboard,
+  Toast,
+  showToast,
+  useNavigation,
+} from "@raycast/api";
 import { FormValidation, useCachedPromise, useForm } from "@raycast/utils";
 import { useEffect, useState } from "react";
 
 import { getGitHubClient } from "./api/githubClient";
 import PullRequestDetail from "./components/PullRequestDetail";
+import { PullRequestMergeMethod } from "./generated/graphql";
 import { getErrorMessage } from "./helpers/errors";
+import { getMergeMethodTitle } from "./helpers/pull-request";
 import { getGitHubUser } from "./helpers/users";
 import { withGitHubClient } from "./helpers/withGithubClient";
 import { useMyRepositories } from "./hooks/useRepositories";
@@ -14,6 +27,8 @@ type PullRequestFormValues = {
   from: string;
   into: string;
   draft: boolean;
+  autoMerge: boolean;
+  autoMergeMethod: string;
   title: string;
   description: string;
   reviewers: string[];
@@ -114,16 +129,29 @@ export function PullRequestForm({ draftValues }: PullRequestFormProps) {
           toast.style = Toast.Style.Success;
           toast.title = "Created pull request";
 
+          if (values.autoMerge) {
+            try {
+              await github.enablePullRequestAutoMerge({
+                nodeId: pullRequestId,
+                mergeMethod: (values.autoMergeMethod as PullRequestMergeMethod) || allowedMergeMethods[0],
+              });
+            } catch (error) {
+              toast.style = Toast.Style.Success;
+              toast.title = "Created pull request, but auto-merge failed";
+              toast.message = getErrorMessage(error);
+            }
+          }
+
           if (pullRequest) {
             toast.primaryAction = {
               title: "Open Pull Request",
-              shortcut: { modifiers: ["shift", "cmd"], key: "o" },
+              shortcut: Keyboard.Shortcut.Common.OpenWith,
               onAction: () => push(<PullRequestDetail initialPullRequest={pullRequest} />),
             };
 
             toast.secondaryAction = {
               title: `Copy URL`,
-              shortcut: { modifiers: ["shift", "cmd"], key: "c" },
+              shortcut: Keyboard.Shortcut.Common.Copy,
               onAction: () => Clipboard.copy(pullRequest.permalink),
             };
           }
@@ -134,6 +162,8 @@ export function PullRequestForm({ draftValues }: PullRequestFormProps) {
           from: "",
           into: "",
           draft: false,
+          autoMerge: false,
+          autoMergeMethod: "",
           description: "",
           reviewers: [],
           assignees: [],
@@ -154,6 +184,8 @@ export function PullRequestForm({ draftValues }: PullRequestFormProps) {
       from: draftValues?.from ?? "",
       into: draftValues?.into ?? "",
       draft: draftValues?.draft ?? false,
+      autoMerge: draftValues?.autoMerge ?? false,
+      autoMergeMethod: draftValues?.autoMergeMethod ?? "",
       title: draftValues?.title ?? "",
       description: draftValues?.description ?? "",
       reviewers: draftValues?.reviewers ?? [],
@@ -183,6 +215,13 @@ export function PullRequestForm({ draftValues }: PullRequestFormProps) {
     [values.repository],
     { execute: !!values.repository },
   );
+
+  const autoMergeAllowed = data?.repository?.autoMergeAllowed ?? false;
+  const allowedMergeMethods = [
+    data?.repository?.mergeCommitAllowed && PullRequestMergeMethod.Merge,
+    data?.repository?.squashMergeAllowed && PullRequestMergeMethod.Squash,
+    data?.repository?.rebaseMergeAllowed && PullRequestMergeMethod.Rebase,
+  ].filter(Boolean) as PullRequestMergeMethod[];
 
   const defaultBranch = data?.repository?.defaultBranchRef;
   const defaultBranchName = defaultBranch?.name ?? "";
@@ -329,6 +368,16 @@ export function PullRequestForm({ draftValues }: PullRequestFormProps) {
       </Form.Dropdown>
 
       <Form.Checkbox {...itemProps.draft} label="As draft" />
+
+      {autoMergeAllowed && <Form.Checkbox {...itemProps.autoMerge} label="Enable auto-merge" />}
+
+      {autoMergeAllowed && values.autoMerge && allowedMergeMethods.length > 1 && (
+        <Form.Dropdown {...itemProps.autoMergeMethod} title="Auto-merge Method">
+          {allowedMergeMethods.map((method) => (
+            <Form.Dropdown.Item key={method} title={getMergeMethodTitle(method)} value={method} />
+          ))}
+        </Form.Dropdown>
+      )}
 
       <Form.Separator />
 

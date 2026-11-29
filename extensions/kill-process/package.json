@@ -2,7 +2,7 @@
   "$schema": "https://www.raycast.com/schemas/extension.json",
   "name": "kill-process",
   "title": "Kill Process",
-  "description": "Terminate processes sorted by CPU or memory usage",
+  "description": "Find and kill processes sorted by CPU or memory usage, force quit apps and background processes, with AI tools to list and end processes.",
   "icon": "icon.png",
   "author": "rolandleth",
   "contributors": [
@@ -13,7 +13,11 @@
     "xilopaint",
     "validate",
     "dead_hikikomori",
-    "mateus_badalotti"
+    "mateus_badalotti",
+    "jomifepe",
+    "0xdhrv",
+    "just_me",
+    "ryan_el_ghoul"
   ],
   "platforms": [
     "macOS",
@@ -38,6 +42,11 @@
       "name": "kill-process",
       "title": "(Force) Kill Process",
       "description": "Terminates a process by its exact name or PID (Force kill requires enabling sudo authentication with touchID on macOS: https://dev.to/siddhantkcode/enable-touch-id-authentication-for-sudo-on-macos-sonoma-14x-4d28, admin rights on Windows)"
+    },
+    {
+      "name": "killall-process",
+      "title": "(Force) Kill All Processes by Name",
+      "description": "Terminates all processes matching a given name using killall (macOS) or taskkill /IM (Windows). Force kill requires enabling sudo authentication with touchID on macOS, admin rights on Windows."
     }
   ],
   "ai": {
@@ -639,6 +648,51 @@
             "meetsCriteria": "Kills only the main UpNote process, as no helpers and/or related processes were specified"
           }
         ]
+      },
+      {
+        "input": "@kill-process kill all node processes",
+        "mocks": {
+          "killall-process": {
+            "success": true,
+            "message": "Killed all \"node\" processes"
+          }
+        },
+        "expected": [
+          {
+            "callsTool": {
+              "name": "killall-process",
+              "arguments": {
+                "processName": "node"
+              }
+            }
+          },
+          {
+            "meetsCriteria": "Kills all node processes using the killall tool"
+          }
+        ]
+      },
+      {
+        "input": "@kill-process force kill all Google Chrome Helper processes",
+        "mocks": {
+          "killall-process": {
+            "success": true,
+            "message": "Killed all \"Google Chrome Helper\" processes"
+          }
+        },
+        "expected": [
+          {
+            "callsTool": {
+              "name": "killall-process",
+              "arguments": {
+                "processName": "Google Chrome Helper",
+                "force": true
+              }
+            }
+          },
+          {
+            "meetsCriteria": "Force kills all Google Chrome Helper processes using elevated privileges"
+          }
+        ]
       }
     ]
   },
@@ -745,6 +799,7 @@
     "@types/react": "19.0.10",
     "eslint": "^9.39.2",
     "prettier": "^3.7.4",
+    "tsx": "^4.22.4",
     "typescript": "^5.9.3"
   },
   "scripts": {
@@ -752,6 +807,7 @@
     "dev": "ray develop",
     "fix-lint": "ray lint --fix",
     "lint": "ray lint",
-    "publish": "npx @raycast/api@latest publish"
+    "publish": "npx @raycast/api@latest publish",
+    "test": "node --import tsx --test \"test/**/*.test.ts\""
   }
 }

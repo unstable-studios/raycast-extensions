@@ -2,14 +2,15 @@
   "$schema": "https://www.raycast.com/schemas/extension.json",
   "name": "timezone-buddy",
   "title": "Timezone Buddy",
-  "description": "Show friends in other timezones",
+  "description": "See the current local time of friends and colleagues in other time zones, in a list or your menu bar.",
   "icon": "icon.png",
   "author": "andrebreia",
   "contributors": [
     "jelias",
     "xulobeats",
     "pernielsentikaer",
-    "taken"
+    "taken",
+    "eduardo_gomez"
   ],
   "categories": [
     "Fun"
@@ -30,7 +31,7 @@
     }
   ],
   "dependencies": {
-    "@raycast/api": "^1.103.1",
+    "@raycast/api": "^1.104.11",
     "@raycast/utils": "^2.2.1"
   },
   "devDependencies": {

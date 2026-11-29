@@ -1,7 +1,13 @@
 import React from "react";
 import { Action, ActionPanel, Form, Icon, Keyboard, showToast, Toast } from "@raycast/api";
 import { usePromise } from "@raycast/utils";
-import { useDebouncedValue, useSelectedLanguagesSet, useTextState, usePreferences } from "./hooks";
+import {
+  TRANSLATE_DEBOUNCE_MS,
+  useDebouncedValue,
+  usePreferences,
+  useSelectedLanguagesSet,
+  useTextState,
+} from "./hooks";
 import { LanguageCode, supportedLanguagesByCode, languages, english } from "./languages";
 import { AUTO_DETECT, simpleTranslate } from "./simple-translate";
 import { LanguagesManagerList } from "./LanguagesManager";
@@ -21,7 +27,7 @@ export default function TranslateForm() {
   const toLangObj = supportedLanguagesByCode[langTo] ?? english;
 
   const [text, setText] = useTextState();
-  const debouncedValue = useDebouncedValue(text, 500);
+  const debouncedValue = useDebouncedValue(text, TRANSLATE_DEBOUNCE_MS);
   const { data: translated, isLoading } = usePromise(
     simpleTranslate,
     [debouncedValue, { langFrom: fromLangObj.code, langTo: [toLangObj.code], proxy }],
@@ -64,7 +70,11 @@ export default function TranslateForm() {
         <ActionPanel>
           <ActionPanel.Section title="Generals">
             <ConfigurableCopyPasteActions defaultActionsPrefix="Translated" value={translated?.translatedText ?? ""} />
-            <Action.CopyToClipboard title="Copy Text" content={text ?? ""} />
+            <Action.CopyToClipboard
+              title="Copy Text"
+              content={text ?? ""}
+              shortcut={Keyboard.Shortcut.Common.CopyName}
+            />
             <Action.CopyToClipboard
               title="Copy Pronunciation"
               shortcut={Keyboard.Shortcut.Common.Pin}

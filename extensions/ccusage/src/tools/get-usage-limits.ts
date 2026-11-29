@@ -1,55 +1,53 @@
-import { UsageLimitDataSchema } from "../types/usage-types";
 import { getClaudeAccessToken } from "../utils/keychain-access";
 import { fetchClaudeUsageLimits } from "../utils/claude-api-client";
+import { getLimitRows } from "../utils/limit-rows";
+import { LimitWindow } from "../types/usage-types";
 
 type Input = {
   /** Include raw reset timestamps in ISO format */
   includeRawTimestamps?: boolean;
 };
 
+type LimitWindowSummary = {
+  utilization: number;
+  resetsAt: string;
+  rawTimestamp?: string;
+};
+
 /**
- * Get Claude API usage limits including 5-hour and 7-day utilization percentages
+ * Get Claude API usage limits including the 5-hour and 7-day totals and any per-model windows. A total the plan lacks is null.
  * @param input - Optional input parameters for formatting
  * @returns Usage limit data with utilization percentages and reset times
  * @throws Error when credentials are not found or API returns invalid data
  */
 export default async function getUsageLimits(input?: Input): Promise<{
-  fiveHour: {
-    utilization: number;
-    resetsAt: string;
-    rawTimestamp?: string;
-  };
-  sevenDay: {
-    utilization: number;
-    resetsAt: string;
-    rawTimestamp?: string;
-  };
+  fiveHour: LimitWindowSummary | null;
+  sevenDay: LimitWindowSummary | null;
+  scopedLimits?: Array<LimitWindowSummary & { label: string; period: string }>;
 }> {
   const token = await getClaudeAccessToken();
+  const isUsageLimitsAvailable = typeof token === "string" && token.trim().length > 0;
 
-  if (!token) {
-    throw new Error(
-      "Claude Code credentials not found in keychain. Please authenticate Claude Code first using 'claude-code auth' or similar command.",
-    );
+  if (!isUsageLimitsAvailable) {
+    throw new Error("Usage limits require Claude OAuth authentication in Claude Code.");
   }
 
-  const limitData = await fetchClaudeUsageLimits(token);
+  const result = await fetchClaudeUsageLimits(token);
 
-  if (!limitData) {
-    throw new Error(
-      "Failed to fetch usage limits from Claude API. Please check your network connection and authentication status.",
-    );
+  if (result.status === "rate_limited") {
+    throw new Error("Rate limited by Anthropic API. Please try again later.");
+  }
+  if (result.status === "error") {
+    throw new Error(result.message);
   }
 
-  const parseResult = UsageLimitDataSchema.safeParse(limitData);
+  const usageLimitsData = result.data;
 
-  if (!parseResult.success) {
-    throw new Error(`Invalid usage limit data: ${parseResult.error.message}`);
-  }
+  const formatResetTime = (isoString: string | null): string => {
+    if (!isoString) {
+      return "N/A";
+    }
 
-  const data = parseResult.data;
-
-  const formatResetTime = (isoString: string): string => {
     const resetTime = new Date(isoString);
     const now = new Date();
     const diffMs = resetTime.getTime() - now.getTime();
@@ -72,16 +70,32 @@ export default async function getUsageLimits(input?: Input): Promise<{
     }
   };
 
+  const scopedLimits = getLimitRows(usageLimitsData).flatMap((row) =>
+    row.period === null
+      ? []
+      : [
+          {
+            label: row.label,
+            period: row.period,
+            utilization: row.utilization,
+            resetsAt: formatResetTime(row.resets_at),
+            ...(input?.includeRawTimestamps && { rawTimestamp: row.resets_at ?? undefined }),
+          },
+        ],
+  );
+
+  const formatWindow = (window: LimitWindow | null | undefined): LimitWindowSummary | null =>
+    window
+      ? {
+          utilization: Math.round(window.utilization * 10) / 10,
+          resetsAt: formatResetTime(window.resets_at),
+          ...(input?.includeRawTimestamps && { rawTimestamp: window.resets_at ?? undefined }),
+        }
+      : null;
+
   return {
-    fiveHour: {
-      utilization: Math.round(data.five_hour.utilization * 10) / 10,
-      resetsAt: formatResetTime(data.five_hour.resets_at),
-      ...(input?.includeRawTimestamps && { rawTimestamp: data.five_hour.resets_at }),
-    },
-    sevenDay: {
-      utilization: Math.round(data.seven_day.utilization * 10) / 10,
-      resetsAt: formatResetTime(data.seven_day.resets_at),
-      ...(input?.includeRawTimestamps && { rawTimestamp: data.seven_day.resets_at }),
-    },
+    fiveHour: formatWindow(usageLimitsData.five_hour),
+    sevenDay: formatWindow(usageLimitsData.seven_day),
+    ...(scopedLimits.length > 0 && { scopedLimits }),
   };
 }

@@ -1,14 +1,23 @@
-import { Color, Icon, LaunchProps, List } from "@raycast/api";
+import { Action, ActionPanel, Color, getPreferenceValues, Icon, LaunchProps, List } from "@raycast/api";
 import { useEvents, withGoogleAPIs } from "./lib/google";
 import { calendar_v3 } from "@googleapis/calendar";
 import { formatRecurrence } from "./lib/utils";
 import useCalendars from "./hooks/useCalendars";
-import { useState, useMemo } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import EventActions from "./components/EventActions";
 import CalendarSelector from "./components/CalendarSelector";
+import { isBirthdaysView, resolvePickerCalendarId } from "./lib/event-types";
 
-function getAccessories(event: calendar_v3.Schema$Event) {
+function getAccessories(event: calendar_v3.Schema$Event, showLocation: boolean) {
   const accessories = new Array<List.Item.Accessory>();
+
+  if (showLocation && event.location) {
+    accessories.push({
+      text: event.location,
+      icon: Icon.Pin,
+      tooltip: `Location: ${event.location}`,
+    });
+  }
 
   if (event.recurrence || event.recurringEventId) {
     const accessory: List.Item.Accessory = {
@@ -19,9 +28,13 @@ function getAccessories(event: calendar_v3.Schema$Event) {
   }
 
   if (event.conferenceData) {
+    const solution = event.conferenceData.conferenceSolution;
     accessories.push({
-      icon: event.conferenceData.conferenceSolution?.iconUri ?? Icon.Video,
-      tooltip: `Conference: ${event.conferenceData.conferenceSolution?.name}`,
+      icon:
+        solution?.key?.type === "hangoutsMeet" || solution?.name === "Google Meet"
+          ? "meet.png"
+          : (solution?.iconUri ?? Icon.Video),
+      tooltip: `Conference: ${solution?.name}`,
     });
   }
 
@@ -77,15 +90,72 @@ function getIcon(event: calendar_v3.Schema$Event) {
   };
 }
 
+export function getEventSection(date: Date, now = new Date()) {
+  const tomorrow = new Date(now);
+  tomorrow.setDate(tomorrow.getDate() + 1);
+  const startOfNextWeek = new Date(now);
+  const daysUntilNextMonday = (8 - now.getDay()) % 7 || 7;
+  startOfNextWeek.setDate(now.getDate() + daysUntilNextMonday);
+  startOfNextWeek.setHours(0, 0, 0, 0);
+  const endOfNextWeek = new Date(startOfNextWeek);
+  endOfNextWeek.setDate(startOfNextWeek.getDate() + 7);
+
+  if (
+    date.getFullYear() === now.getFullYear() &&
+    date.getMonth() === now.getMonth() &&
+    date.getDate() === now.getDate()
+  ) {
+    return "Today";
+  } else if (
+    date.getFullYear() === tomorrow.getFullYear() &&
+    date.getMonth() === tomorrow.getMonth() &&
+    date.getDate() === tomorrow.getDate()
+  ) {
+    return "Tomorrow";
+  } else if (date >= startOfNextWeek && date < endOfNextWeek) {
+    return "Next Week";
+  } else if (date.getFullYear() === now.getFullYear() && date.getMonth() === now.getMonth()) {
+    return `Rest of ${date.toLocaleString("default", { month: "long" })}`;
+  } else if (date.getFullYear() === now.getFullYear()) {
+    return date.toLocaleString("default", { month: "long" });
+  } else {
+    return date.toLocaleString("default", { month: "long", year: "numeric" });
+  }
+}
+
 function Command(props: LaunchProps) {
   const { calendarId } = (props.launchContext ?? {}) as { calendarId?: string };
-  const [selectedCalendarId, setSelectedCalendarId] = useState<string | null>(calendarId ?? null);
-  const { data, isLoading, pagination, revalidate } = useEvents(selectedCalendarId);
-  const { data: calendars, isLoading: calendarsIsLoading, revalidate: revalidateCalendars } = useCalendars();
+  const { showLocation } = getPreferenceValues<Preferences.ListEvents>();
+  const [selectedCalendarId, setSelectedCalendarId] = useState<string | null>(
+    resolvePickerCalendarId(calendarId) ?? null,
+  );
+  const [isMounted, setIsMounted] = useState(false);
+  const { data, isLoading, error: eventsError, pagination, revalidate } = useEvents(selectedCalendarId);
+  const {
+    data: calendars,
+    isLoading: calendarsIsLoading,
+    error: calendarsError,
+    revalidate: revalidateCalendars,
+  } = useCalendars();
+
+  // Cached Promise hooks return data and pagination before the native List mounts; populating the List too
+  // early can report selection state while the React fiber has no alternate and trigger an invalid state update.
+  useEffect(() => {
+    setIsMounted(true);
+  }, []);
+
+  const handleCalendarChange = useCallback((newValue: string) => {
+    setSelectedCalendarId(newValue);
+  }, []);
+
+  const isDropdownReady = isMounted && !calendarsIsLoading;
 
   const selectedCalendar = useMemo(() => {
     const allCalendars = [...(calendars?.selected ?? []), ...(calendars?.unselected ?? [])];
     const primaryCalendar = allCalendars.find((calendar) => calendar.primary);
+    if (isBirthdaysView(selectedCalendarId)) {
+      return primaryCalendar ?? { id: "primary" };
+    }
     const selected =
       selectedCalendarId && selectedCalendarId !== "primary"
         ? allCalendars.find((calendar) => calendar.id === selectedCalendarId)
@@ -96,37 +166,9 @@ function Command(props: LaunchProps) {
   const sections =
     data?.reduce(
       (acc, event) => {
-        const date = new Date(event.start?.dateTime ?? event.start?.date ?? "");
+        const date = new Date(event.start?.dateTime ?? (event.start?.date ? `${event.start.date}T00:00:00` : ""));
         const now = new Date();
-        const tomorrow = new Date(now);
-        tomorrow.setDate(tomorrow.getDate() + 1);
-        const nextWeekStart = new Date(now);
-        nextWeekStart.setDate(now.getDate() + 2); // Start after tomorrow
-        const nextWeekEnd = new Date(now);
-        nextWeekEnd.setDate(now.getDate() + 7);
-
-        let section;
-
-        if (
-          date.getFullYear() === now.getFullYear() &&
-          date.getMonth() === now.getMonth() &&
-          date.getDate() === now.getDate()
-        ) {
-          section = "Today";
-        } else if (
-          date.getFullYear() === tomorrow.getFullYear() &&
-          date.getMonth() === tomorrow.getMonth() &&
-          date.getDate() === tomorrow.getDate()
-        ) {
-          section = "Tomorrow";
-        } else if (date >= nextWeekStart && date <= nextWeekEnd) {
-          section = "Next Week";
-        } else if (date.getFullYear() === now.getFullYear() && date.getMonth() === now.getMonth()) {
-          section = `Rest of ${date.toLocaleString("default", { month: "long" })}`;
-        } else {
-          // Group by month name
-          section = date.toLocaleString("default", { month: "long" });
-        }
+        const section = getEventSection(date, now);
 
         if (!acc[section]) {
           acc[section] = [];
@@ -137,26 +179,30 @@ function Command(props: LaunchProps) {
       {} as Record<string, calendar_v3.Schema$Event[]>,
     ) ?? {};
 
-  // Sort sections by date
+  const getSectionTime = (section: string) => {
+    const firstEvent = sections[section]?.[0];
+    const dateStr =
+      firstEvent?.start?.dateTime ?? (firstEvent?.start?.date ? `${firstEvent.start.date}T00:00:00` : undefined);
+    return dateStr ? new Date(dateStr).getTime() : 0;
+  };
+
   const sectionOrder = Object.keys(sections).sort((a, b) => {
     if (a === "Today") return -1;
     if (b === "Today") return 1;
     if (a === "Tomorrow") return -1;
     if (b === "Tomorrow") return 1;
+    if (a === "Next Week") return -1;
+    if (b === "Next Week") return 1;
 
-    // Compare month/year sections
-    const dateA = new Date(a);
-    const dateB = new Date(b);
-    return dateA.getTime() - dateB.getTime();
+    return getSectionTime(a) - getSectionTime(b);
   });
+  const loadError = eventsError ?? calendarsError;
 
   const formatEventTime = (event: calendar_v3.Schema$Event, section: string) => {
-    const startDate = new Date(event.start?.dateTime ?? event.start?.date ?? "");
-    const endDate = new Date(event.end?.dateTime ?? event.end?.date ?? "");
+    const startDate = new Date(event.start?.dateTime ?? (event.start?.date ? `${event.start.date}T00:00:00` : ""));
+    const endDate = new Date(event.end?.dateTime ?? (event.end?.date ? `${event.end.date}T00:00:00` : ""));
 
-    // For Today or Tomorrow, show only time
     if (section === "Today" || section === "Tomorrow") {
-      // Check if it's an all-day event
       if (event.start?.date) {
         return "All day";
       } else {
@@ -164,51 +210,81 @@ function Command(props: LaunchProps) {
       }
     }
 
-    // For month sections, show weekday and date
     return startDate.toLocaleDateString(undefined, { weekday: "long", day: "numeric" });
   };
 
   return (
     <List
       isLoading={isLoading || calendarsIsLoading}
-      pagination={pagination}
+      pagination={isMounted ? pagination : undefined}
+      searchBarPlaceholder="Search events…"
       searchBarAccessory={
-        <CalendarSelector
-          calendars={calendars ?? []}
-          onCalendarChange={setSelectedCalendarId}
-          storeValue={typeof calendarId === "undefined"}
-          defaultValue={calendarId}
-        />
+        isDropdownReady ? (
+          <CalendarSelector
+            calendars={calendars}
+            onCalendarChange={handleCalendarChange}
+            storeValue={typeof calendarId === "undefined"}
+            defaultValue={resolvePickerCalendarId(calendarId)}
+          />
+        ) : undefined
       }
     >
-      {sectionOrder.map((section) => {
-        const events = sections[section];
-        if (!events?.length) return null;
-
-        return (
-          <List.Section key={section} title={section}>
-            {events.map((event) => (
-              <List.Item
-                key={event.id}
-                icon={getIcon(event)}
-                title={event.summary ?? "Untitled Event"}
-                subtitle={formatEventTime(event, section)}
-                accessories={getAccessories(event)}
-                actions={
-                  <EventActions
-                    event={event}
-                    calendar={selectedCalendar}
-                    revalidate={() => {
-                      revalidate();
-                      revalidateCalendars();
-                    }}
-                  />
-                }
+      {isMounted && !isLoading && !calendarsIsLoading && sectionOrder.length === 0 && loadError && (
+        <List.EmptyView
+          title="Couldn't Load Events"
+          description={loadError.message || "Check your connection and try again."}
+          icon={Icon.XMarkCircle}
+          actions={
+            <ActionPanel>
+              <Action
+                title="Retry"
+                icon={Icon.ArrowClockwise}
+                onAction={() => {
+                  revalidate();
+                  revalidateCalendars();
+                }}
               />
-            ))}
-          </List.Section>
-        );
-      })}
+            </ActionPanel>
+          }
+        />
+      )}
+      {isMounted && !isLoading && !calendarsIsLoading && sectionOrder.length === 0 && !loadError && (
+        <List.EmptyView
+          title="No Events"
+          description="No upcoming events found in this calendar."
+          icon={Icon.Calendar}
+        />
+      )}
+      {isMounted
+        ? sectionOrder.map((section) => {
+            const events = sections[section];
+            if (!events?.length) return null;
+
+            return (
+              <List.Section key={section} title={section}>
+                {events.map((event) => (
+                  <List.Item
+                    key={event.id}
+                    icon={getIcon(event)}
+                    title={event.summary ?? "Untitled Event"}
+                    subtitle={formatEventTime(event, section)}
+                    accessories={getAccessories(event, showLocation)}
+                    actions={
+                      <EventActions
+                        event={event}
+                        calendar={selectedCalendar}
+                        revalidate={() => {
+                          revalidate();
+                          revalidateCalendars();
+                        }}
+                      />
+                    }
+                  />
+                ))}
+              </List.Section>
+            );
+          })
+        : null}
     </List>
   );
 }

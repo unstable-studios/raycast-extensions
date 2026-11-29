@@ -4,12 +4,18 @@ import { NoVaultFoundMessage } from "./components/Notifications/NoVaultFoundMess
 import { Obsidian, ObsidianTargetType } from "@/obsidian";
 import { ShowVaultInFinderAction, CopyVaultPathAction } from "./utils/actions";
 import { useObsidianVaults } from "./utils/hooks";
+import { simplifyHomePath } from "./utils/utils";
 
 export default function Command() {
   const { ready, vaults } = useObsidianVaults();
 
   if (vaults.length === 1) {
-    open(Obsidian.getTarget({ type: ObsidianTargetType.OpenVault, vault: vaults[0] }));
+    open(
+      Obsidian.getTarget({
+        type: ObsidianTargetType.OpenVault,
+        vault: vaults[0],
+      })
+    );
     popToRoot();
     closeMainWindow();
   }
@@ -19,7 +25,12 @@ export default function Command() {
   } else if (vaults.length === 0) {
     return <NoVaultFoundMessage />;
   } else if (vaults.length == 1) {
-    open(Obsidian.getTarget({ type: ObsidianTargetType.OpenVault, vault: vaults[0] }));
+    open(
+      Obsidian.getTarget({
+        type: ObsidianTargetType.OpenVault,
+        vault: vaults[0],
+      })
+    );
     popToRoot();
     closeMainWindow();
     return <List />;
@@ -30,12 +41,16 @@ export default function Command() {
           <List.Item
             title={vault.name}
             key={vault.key}
+            accessories={[{ text: simplifyHomePath(vault.path) }]}
             actions={
               <ActionPanel>
                 <Action.Open
                   title="Open Vault"
                   icon={Icon.ArrowRight}
-                  target={Obsidian.getTarget({ type: ObsidianTargetType.OpenVault, vault: vault })}
+                  target={Obsidian.getTarget({
+                    type: ObsidianTargetType.OpenVault,
+                    vault: vault,
+                  })}
                 />
                 <ShowVaultInFinderAction vault={vault} />
                 <CopyVaultPathAction vault={vault} />

@@ -15,10 +15,12 @@ import {
 import { SecretManagerService, Secret } from "./SecretManagerService";
 import SecretDetailView from "./SecretDetailView";
 import CreateSecretForm from "./components/CreateSecretForm";
-import { QuickProjectSwitcher } from "../../utils/QuickProjectSwitcher";
+import { ServiceViewBar } from "../../utils/ServiceViewBar";
+import { CacheManager } from "../../utils/CacheManager";
 import { useStreamerMode } from "../../utils/useStreamerMode";
 import { StreamerModeAction } from "../../components/StreamerModeAction";
 import { CloudShellAction } from "../../components/CloudShellAction";
+import { friendlyErrorMessage } from "../../utils/errorMessages";
 
 interface SecretListViewProps {
   projectId: string;
@@ -69,10 +71,11 @@ export default function SecretListView({ projectId, gcloudPath, onProjectChange 
       } catch (error) {
         (await loadingToast).hide();
         console.error("Failed to load secrets:", error);
+        const friendly = friendlyErrorMessage(error, "Failed to load secrets");
         showToast({
           style: Toast.Style.Failure,
-          title: "Failed to load secrets",
-          message: error instanceof Error ? error.message : "Unknown error",
+          title: friendly.title,
+          message: friendly.message,
         });
       } finally {
         setIsLoading(false);
@@ -170,6 +173,14 @@ export default function SecretListView({ projectId, gcloudPath, onProjectChange 
     });
 
     if (confirmed) {
+      CacheManager.saveRecentResource({
+        id: secretId,
+        type: "secrets",
+        name: secretId,
+        projectId,
+        accessedAt: Date.now(),
+        consoleUrl: `https://console.cloud.google.com/security/secret-manager/secret/${secretId}/versions?project=${projectId}`,
+      });
       const loadingToast = showToast({
         style: Toast.Style.Animated,
         title: "Accessing secret...",
@@ -200,7 +211,7 @@ export default function SecretListView({ projectId, gcloudPath, onProjectChange 
                   message: "Secret value has been automatically cleared for security",
                 });
               }
-            } catch (error) {
+            } catch {
               // Silently fail if clipboard access is denied
             }
           }, 30000);
@@ -218,6 +229,14 @@ export default function SecretListView({ projectId, gcloudPath, onProjectChange 
 
   const handleViewDetails = (secret: Secret) => {
     const secretId = SecretManagerService.extractSecretId(secret.name);
+    CacheManager.saveRecentResource({
+      id: secretId,
+      type: "secrets",
+      name: secretId,
+      projectId,
+      accessedAt: Date.now(),
+      consoleUrl: `https://console.cloud.google.com/security/secret-manager/secret/${secretId}/versions?project=${projectId}`,
+    });
     push(<SecretDetailView secretId={secretId} projectId={projectId} gcloudPath={gcloudPath} />);
   };
 
@@ -288,7 +307,14 @@ export default function SecretListView({ projectId, gcloudPath, onProjectChange 
       searchText={searchText}
       onSearchTextChange={setSearchText}
       searchBarPlaceholder="Search secrets by name or labels..."
-      searchBarAccessory={<QuickProjectSwitcher gcloudPath={gcloudPath} onProjectSelect={onProjectChange} />}
+      searchBarAccessory={
+        <ServiceViewBar
+          projectId={projectId}
+          gcloudPath={gcloudPath}
+          serviceName="secrets"
+          onProjectChange={onProjectChange}
+        />
+      }
       actions={
         <ActionPanel>
           <Action title="Create Secret" icon={Icon.Plus} onAction={handleCreateSecret} />

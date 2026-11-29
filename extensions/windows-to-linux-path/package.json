@@ -2,14 +2,28 @@
   "$schema": "https://www.raycast.com/schemas/extension.json",
   "name": "windows-to-linux-path",
   "title": "Windows to Linux Path",
-  "description": "Converts a Windows path into a Linux one and copy it to the clipboard.",
+  "description": "Convert a Windows file path to a Linux path for Git Bash (/c/...) or WSL (/mnt/c/...) and copy it to your clipboard.",
   "icon": "extension-icon.png",
   "license": "MIT",
   "commands": [
     {
       "name": "windows-linux-path",
       "title": "Convert Windows to Linux Path",
-      "description": "Converts a Windows path into a Linux one.",
+      "description": "Converts a Windows path into a Linux one with the prefix \"/\".",
+      "mode": "no-view",
+      "arguments": [
+        {
+          "name": "path",
+          "type": "text",
+          "required": true,
+          "placeholder": "C:\\..."
+        }
+      ]
+    },
+    {
+      "name": "windows-linux-path-mnt",
+      "title": "Convert Windows to Linux Mount Path",
+      "description": "Converts a Windows path into a Linux one with the prefix \"/mnt/\".",
       "mode": "no-view",
       "arguments": [
         {

@@ -1,66 +1,97 @@
 # Moneytree
 
-View and manage your financial data from [Moneytree](https://getmoneytree.com/jp/home) directly from Raycast. This extension provides quick access to your financial credentials, accounts, balances and latest transactions without leaving your workflow.
+View and manage your financial data from
+[Moneytree](https://getmoneytree.com/jp/home) directly in Raycast.
+Quick access to credentials, accounts, balances, transactions, and categories
+without leaving your workflow.
 
-If you're concerned about security, please read the [Regarding Security](#regarding-security) section at the end of this document.
+## Features
 
-## Authentication
+### List Credentials
 
-Set your Moneytree email and password in the extension preferences. Your credentials are stored encrypted and used for authentication.
+View all your connected financial institutions grouped by type:
+Banks, Credit Cards, Investments, Digital Money, Points, and Others.
+Each credential shows the total balance across its accounts.
+Filter by type using the dropdown.
 
-## Regarding Security
+### List Accounts
 
-### Credential Storage
-- Your email and password are stored encrypted in Raycast preferences
-- Preferences are secured using your system's built-in security (Keychain on Mac, Credential Manager on Windows)
-- Credentials are only accessible to your user account and are never transmitted anywhere except directly to Moneytree
-- All credential storage is handled by Raycast's secure preference system
+Browse individual accounts grouped by credential/institution.
+Each account shows its type and current balance.
+Filter by credential using the dropdown.
 
-### Token Storage
-- OAuth authentication tokens are stored securely using your system's built-in security
-- Tokens are encrypted and only accessible to your user account
-- See [Raycast's OAuth documentation](https://developers.raycast.com/api-reference/oauth#oauth.pkceclient) for more details
+### List Transactions
 
-### Auto Re-login
-- When enabled (default), the extension will automatically re-authenticate if your refresh token expires
-- This uses your stored encrypted credentials to seamlessly maintain access
-- You can disable this feature in extension preferences if you prefer manual re-authentication
+Search and browse transactions grouped by month. Transactions show
+the day of the month, a category icon, description, account name,
+and amount (color-coded for income/expense).
 
-### Direct Communication
-- The extension communicates directly with Moneytree's servers
-- No data passes through any third-party services
+- **Search**: Type in the search bar to search server-side across
+  6 months of transactions
+- **Filter**: Use the account dropdown to filter by account
+- **Launch Argument**: Pre-fill a search query before opening
+- **Pagination**: Scroll down to automatically load more
+- **Edit**: Update a transaction's custom description or category
 
-### Read-Only Access
-- The extension only views your data - it cannot make transfers, payments, or modifications
+### List Categories
 
-### Open Source
-- The source code is open and available for review
+Browse Moneytree categories grouped by parent category. The filter
+defaults to **Custom** and can switch between Custom, All, and
+Built-in categories. Create a custom child category from any parent
+category, or from an existing child category under the same parent.
+Edit custom category names, parent categories, and icons.
 
-### Local Caching
-- Data is cached locally to reduce API calls and improve privacy
-- Cache expires automatically after a few minutes
+### List Budgets
 
-### Logout
-- Use the Logout action (available in all commands) to clear all tokens and cached data
-- After logout, you can manually clear your credentials from extension preferences if desired
+View synced category budget limits alongside current-month spending and percentage used, plus a total across all budgets. As in the Moneytree app, each budget counts only transactions in its own category, so a parent category's budget does not include its subcategories. Sort by percentage used, amount spent, limit, or name, and filter to over-budget or nearly used budgets. Press Enter for a budget detail with a searchable list of this month's transactions and a chart showing the amount left or over budget, this month's spending against the limit, the average over the previous 12 completed calendar months, and last month's spending. The average is shown only when all 12 monthly periods are available; it is not necessarily Moneytree iOS's own average. Edit via the action panel or the standard edit shortcut; create a new limit for an expense category without one, or delete a limit after confirmation. Writes re-read saved budgets to check the result. Spending does not reconcile household reimbursements, credit card settlements, or prepaid card top-ups.
 
-### No Data Collection
-- The extension doesn't collect or share any data
-- Your information stays between you and Moneytree
+> **Note:** Budget spending has not been tested with a Moneytree custom spending cycle whose month ends on any day other than the 30th. Figures may differ from the Moneytree app in that case.
 
-## Contributing
+### Ask Moneytree
 
-Contributions are welcome! Please feel free to submit a pull request. For major changes, please open an issue first to discuss what you would like to change.
+Ask Raycast AI about your Moneytree data using the extension's tools:
 
-## License
+- Search transactions by merchant, date range, account, or description
+- Inspect credentials, account balances, and connection status
+- Browse Moneytree categories and custom subcategories
+- Update specific transactions' descriptions or categories
+- Create custom subcategories under existing Moneytree categories
+- List category budget limits and create, update, or delete them on explicit request
 
-This project is licensed under the MIT License.
+AI tools that update transactions, categories, or budgets mutate your
+Moneytree data. Suggestions and budget plans alone do not save limits.
+The extension uses the same endpoints as Moneytree's web and mobile apps. They aren't a documented public API and may change. Saved limits and spending come from separate responses; if the spending response is unavailable, the saved limit remains visible.
+
+## Setup
+
+1. Install the extension
+2. Set your Moneytree email and password in extension preferences
+3. Enable "Auto Re-login" (recommended) to keep the session alive
+
+## Security
+
+- **Encrypted credentials**: Email and password are stored in
+  Raycast preferences, secured by your system Keychain (macOS)
+  or Credential Manager (Windows)
+- **Secure tokens**: OAuth tokens are encrypted in system-level
+  secure storage
+- **Direct communication**: All API calls go directly to
+  Moneytree servers — no third-party services involved
+- **Limited writes**: The extension can update transaction
+  descriptions/categories, create or edit custom subcategories, and manage category budget limits
+- **Local caching**: Data is cached locally and expires after
+  a few minutes
+- **No data collection**: Nothing is collected or shared — your
+  information stays between you and Moneytree
+- **Open source**: The source code is available for review
 
 ## Disclaimer
 
-- **This is not an official Moneytree product**
-- This extension is an independent, open-source project created by the community. It is not affiliated with, endorsed by, or supported by Moneytree. It is provided "as is" and without any warranty
-- The developers of this extension are not responsible for any issues, data loss, or security breaches
-- Use of this extension is at your own risk
-- Moneytree may change their API at any time, which could break this extension
-- This extension is not guaranteed to work with future versions of Moneytree's services
+This is not an official Moneytree product. It is an independent,
+open-source project not affiliated with, endorsed by, or supported
+by Moneytree. Use at your own risk. Moneytree may change their API
+at any time, which could break this extension.
+
+## License
+
+MIT

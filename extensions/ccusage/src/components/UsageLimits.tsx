@@ -6,66 +6,85 @@ import {
   getUtilizationColor,
   calculateEstimatedUsage,
   calculateAverageUsage,
+  createProgressBar,
 } from "../utils/usage-limits-formatter";
+import { formatDuration } from "../utils/data-formatter";
+import { getLimitRows } from "../utils/limit-rows";
+import { showRemainingUsage } from "../preferences";
 import { ErrorMetadata } from "./ErrorMetadata";
 import { STANDARD_ACCESSORIES } from "./common/accessories";
-import { ReactNode } from "react";
+import React, { ReactNode } from "react";
+import { capitalize } from "es-toolkit";
+
+const rowTitle = (label: string, period: string | null): string =>
+  period ? `${label} ${capitalize(period)} Limit` : `${label} Usage Limit`;
 
 export function UsageLimits() {
-  const { data, isLoading, error, isStale, lastFetched, revalidate } = useClaudeUsageLimits();
+  const {
+    data,
+    isLoading,
+    error,
+    isStale,
+    isRateLimited,
+    rateLimitedUntil,
+    lastFetched,
+    revalidate,
+    isUsageLimitsAvailable,
+  } = useClaudeUsageLimits();
 
-  const fiveHourUtil = data?.five_hour?.utilization ?? 0;
-  const sevenDayUtil = data?.seven_day?.utilization ?? 0;
+  const rateLimitRetryIn =
+    rateLimitedUntil && rateLimitedUntil > Date.now() ? formatDuration(rateLimitedUntil - Date.now()) : null;
+
+  if (!isUsageLimitsAvailable) {
+    return null;
+  }
+
+  const [primaryRow] = getLimitRows(data);
+  const preferRemaining = showRemainingUsage();
 
   const accessories: List.Item.Accessory[] =
     error && !data
       ? STANDARD_ACCESSORIES.ERROR
-      : !data
-        ? STANDARD_ACCESSORIES.LOADING
-        : isStale
-          ? [{ icon: Icon.Warning, tooltip: `Stale data (last updated ${formatRelativeTime(lastFetched)})` }]
-          : [
-              {
-                icon: Icon.Gauge,
-                text: `${fiveHourUtil.toFixed(0)}%`,
-                tooltip: "5-Hour Limit (higher priority)",
-              },
-            ];
+      : isRateLimited && !data
+        ? [
+            {
+              icon: Icon.Clock,
+              text: rateLimitRetryIn ? `Rate limited · retry in ${rateLimitRetryIn}` : "Rate limited",
+            },
+          ]
+        : !data
+          ? STANDARD_ACCESSORIES.LOADING
+          : isStale && !isLoading
+            ? [{ icon: Icon.Warning, tooltip: `Stale data (last updated ${formatRelativeTime(lastFetched)})` }]
+            : !primaryRow
+              ? STANDARD_ACCESSORIES.NO_DATA
+              : [
+                  {
+                    icon: Icon.Gauge,
+                    text: `${(preferRemaining ? 100 - primaryRow.utilization : primaryRow.utilization).toFixed(0)}%`,
+                    tooltip: `${rowTitle(primaryRow.label, primaryRow.period)} · ${preferRemaining ? "Remaining" : "Consumed"} (higher priority)`,
+                  },
+                ];
 
   const renderDetailMetadata = (): ReactNode => {
     if (error && !data) {
+      return <ErrorMetadata noDataMessage="Unable to fetch usage limits" noDataSubMessage={error.message} />;
+    }
+
+    if (isRateLimited && !data) {
       return (
         <ErrorMetadata
-          error={error}
-          noDataMessage="Unable to fetch usage limits"
-          noDataSubMessage="Please ensure Claude Code is authenticated and keychain access is granted"
+          noDataMessage={
+            rateLimitRetryIn ? `Rate limited — retry in ${rateLimitRetryIn}` : "Rate limited by Anthropic API"
+          }
+          noDataSubMessage="Click Refresh to try now"
         />
       );
     }
 
     if (!data) {
-      return (
-        <ErrorMetadata
-          error={undefined}
-          noDataMessage="Loading usage limits..."
-          noDataSubMessage="Fetching data from Claude API"
-        />
-      );
+      return <ErrorMetadata noDataMessage="Loading usage limits..." noDataSubMessage="Fetching data from Claude API" />;
     }
-
-    const fiveHourColor = getUtilizationColor(fiveHourUtil);
-    const sevenDayColor = getUtilizationColor(sevenDayUtil);
-
-    const fiveHourAverage = calculateAverageUsage(data.five_hour.resets_at, 5);
-    const sevenDayAverage = calculateAverageUsage(data.seven_day.resets_at, 7 * 24);
-
-    const fiveHourEstimate = calculateEstimatedUsage(fiveHourUtil, data.five_hour.resets_at, 5);
-    const sevenDayEstimate = calculateEstimatedUsage(sevenDayUtil, data.seven_day.resets_at, 7 * 24);
-
-    const fiveHourEstimateColor =
-      fiveHourEstimate !== null ? getUtilizationColor(fiveHourEstimate) : Color.SecondaryText;
-    const sevenDayEstimateColor =
-      sevenDayEstimate !== null ? getUtilizationColor(sevenDayEstimate) : Color.SecondaryText;
 
     return (
       <List.Item.Detail.Metadata>
@@ -80,60 +99,52 @@ export function UsageLimits() {
           </>
         )}
 
-        <List.Item.Detail.Metadata.Label title="5-Hour Usage Limit" icon={Icon.Clock} />
-        <List.Item.Detail.Metadata.Label
-          title="Utilization"
-          text={`${fiveHourUtil.toFixed(1)}%`}
-          icon={{ source: Icon.BarChart, tintColor: fiveHourColor }}
-        />
-        {fiveHourAverage !== null && (
-          <List.Item.Detail.Metadata.Label
-            title="Average Usage"
-            text={`${fiveHourAverage.toFixed(1)}%`}
-            icon={{ source: Icon.Circle, tintColor: Color.SecondaryText }}
-          />
-        )}
-        {fiveHourEstimate !== null && (
-          <List.Item.Detail.Metadata.Label
-            title="Estimated Usage"
-            text={`${fiveHourEstimate.toFixed(1)}%`}
-            icon={{ source: Icon.LineChart, tintColor: fiveHourEstimateColor }}
-          />
-        )}
-        <List.Item.Detail.Metadata.Label
-          title="Resets in"
-          text={`${formatTimeRemaining(data.five_hour.resets_at)} || ${new Date(data.five_hour.resets_at).toLocaleString("en-US", { hour12: false })}`}
-          icon={Icon.ArrowClockwise}
-        />
-        <List.Item.Detail.Metadata.Separator />
+        {getLimitRows(data).map((row, index) => {
+          const average = row.windowHours === null ? null : calculateAverageUsage(row.resets_at, row.windowHours);
+          const estimate =
+            row.windowHours === null ? null : calculateEstimatedUsage(row.utilization, row.resets_at, row.windowHours);
 
-        <List.Item.Detail.Metadata.Label title="7-Day Usage Limit" icon={Icon.Calendar} />
-        <List.Item.Detail.Metadata.Label
-          title="Utilization"
-          text={`${sevenDayUtil.toFixed(1)}%`}
-          icon={{ source: Icon.BarChart, tintColor: sevenDayColor }}
-        />
-        {sevenDayAverage !== null && (
-          <List.Item.Detail.Metadata.Label
-            title="Average Usage"
-            text={`${sevenDayAverage.toFixed(1)}%`}
-            icon={{ source: Icon.Circle, tintColor: Color.SecondaryText }}
-          />
-        )}
-        {sevenDayEstimate !== null && (
-          <List.Item.Detail.Metadata.Label
-            title="Estimated Usage"
-            text={`${sevenDayEstimate.toFixed(1)}%`}
-            icon={{ source: Icon.LineChart, tintColor: sevenDayEstimateColor }}
-          />
-        )}
-        <List.Item.Detail.Metadata.Label
-          title="Resets in"
-          text={`${formatTimeRemaining(data.seven_day.resets_at)} || ${new Date(data.seven_day.resets_at).toLocaleString("en-US", { hour12: false })}`}
-          icon={Icon.ArrowClockwise}
-        />
+          return (
+            <React.Fragment key={row.key}>
+              {index > 0 && <List.Item.Detail.Metadata.Separator />}
+              <List.Item.Detail.Metadata.Label
+                title={rowTitle(row.label, row.period)}
+                icon={row.windowHours !== null && row.windowHours <= 24 ? Icon.Clock : Icon.Calendar}
+              />
+              <List.Item.Detail.Metadata.Label
+                title="Utilization"
+                text={`${row.utilization.toFixed(row.decimals)}%`}
+                icon={{ source: Icon.BarChart, tintColor: getUtilizationColor(row.utilization) }}
+              />
+              <List.Item.Detail.Metadata.Label title="Progress" text={createProgressBar(row.utilization)} />
+              {average !== null && (
+                <List.Item.Detail.Metadata.Label
+                  title="Average Usage"
+                  text={`${average.toFixed(1)}%`}
+                  icon={{ source: Icon.Circle, tintColor: Color.SecondaryText }}
+                />
+              )}
+              {estimate !== null && (
+                <List.Item.Detail.Metadata.Label
+                  title="Estimated Usage"
+                  text={`${estimate.toFixed(1)}%`}
+                  icon={{ source: Icon.LineChart, tintColor: getUtilizationColor(estimate) }}
+                />
+              )}
+              <List.Item.Detail.Metadata.Label
+                title="Resets in"
+                text={
+                  row.resets_at
+                    ? `${formatTimeRemaining(row.resets_at)} · ${new Date(row.resets_at).toLocaleString("en-US", { hour12: false })}`
+                    : "N/A"
+                }
+                icon={Icon.ArrowClockwise}
+              />
+            </React.Fragment>
+          );
+        })}
 
-        {isStale && (
+        {isStale && !isLoading && (
           <>
             <List.Item.Detail.Metadata.Separator />
             <List.Item.Detail.Metadata.Label

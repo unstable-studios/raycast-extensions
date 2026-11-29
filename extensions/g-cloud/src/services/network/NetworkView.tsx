@@ -6,13 +6,15 @@ import FirewallRulesView from "./FirewallRulesView";
 import { NetworkService } from "./NetworkService";
 import { QuickProjectSwitcher } from "../../utils/QuickProjectSwitcher";
 import { CloudShellAction } from "../../components/CloudShellAction";
+import { friendlyErrorMessage } from "../../utils/errorMessages";
 
 interface NetworkViewProps {
   projectId: string;
   gcloudPath: string;
+  onProjectChange?: (projectId: string) => void;
 }
 
-export default function NetworkView({ projectId, gcloudPath }: NetworkViewProps) {
+export default function NetworkView({ projectId, gcloudPath, onProjectChange }: NetworkViewProps) {
   const { push } = useNavigation();
   const [isLoading, setIsLoading] = useState<boolean>(true);
 
@@ -27,10 +29,11 @@ export default function NetworkView({ projectId, gcloudPath }: NetworkViewProps)
       } catch (error) {
         if (!abortController.signal.aborted) {
           console.error("Error validating network access:", error);
+          const friendly = friendlyErrorMessage(error, "Network Service Error");
           showToast({
             style: Toast.Style.Failure,
-            title: "Network Service Error",
-            message: error instanceof Error ? error.message : "Unknown error",
+            title: friendly.title,
+            message: friendly.message,
           });
         }
       } finally {
@@ -49,7 +52,11 @@ export default function NetworkView({ projectId, gcloudPath }: NetworkViewProps)
 
   const handleProjectSwitch = (newProjectId: string) => {
     if (newProjectId !== projectId) {
-      push(<NetworkView projectId={newProjectId} gcloudPath={gcloudPath} />);
+      if (onProjectChange) {
+        onProjectChange(newProjectId);
+      } else {
+        push(<NetworkView projectId={newProjectId} gcloudPath={gcloudPath} />);
+      }
     }
   };
 
@@ -58,7 +65,13 @@ export default function NetworkView({ projectId, gcloudPath }: NetworkViewProps)
       isLoading={isLoading}
       navigationTitle="Manage Networks"
       searchBarPlaceholder="Search network services..."
-      searchBarAccessory={<QuickProjectSwitcher gcloudPath={gcloudPath} onProjectSelect={handleProjectSwitch} />}
+      searchBarAccessory={
+        <QuickProjectSwitcher
+          gcloudPath={gcloudPath}
+          currentProjectId={projectId}
+          onProjectSelect={handleProjectSwitch}
+        />
+      }
     >
       <List.Section title="VPC Networks">
         <List.Item
@@ -92,7 +105,7 @@ export default function NetworkView({ projectId, gcloudPath }: NetworkViewProps)
           actions={
             <ActionPanel>
               <Action
-                title="Open Ip Addresses"
+                title="Open IP Addresses"
                 icon={Icon.Globe}
                 onAction={() => {
                   push(<IPAddressView projectId={projectId} gcloudPath={gcloudPath} />);

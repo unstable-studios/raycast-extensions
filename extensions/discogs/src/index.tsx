@@ -8,7 +8,7 @@ import {
   openExtensionPreferences,
 } from "@raycast/api";
 import { useFetch } from "@raycast/utils";
-import { ApiResponse, RaycastExtPreferences } from "./types";
+import type { ApiResponse, RaycastExtPreferences } from "./types";
 
 const DISCOGS_API_URL = "https://api.discogs.com";
 const DISCOGS_WEB_URL = "https://discogs.com";
@@ -33,14 +33,14 @@ const MissingPATScreen = () => {
 };
 
 const getApiUrl = (searchText: string, token: string) =>
-  `${DISCOGS_API_URL}/database/search?q=${searchText}&format=Vinyl&token=${token}`;
+  `${DISCOGS_API_URL}/database/search?${new URLSearchParams({ q: searchText, format: "Vinyl", token })}`;
 
 export default function Command() {
   const { token } = getPreferenceValues<RaycastExtPreferences>();
   const [searchText, setSearchText] = useState("");
   const { data, isLoading } = useFetch<ApiResponse>(
     getApiUrl(searchText, token),
-    { keepPreviousData: true },
+    { keepPreviousData: true, execute: Boolean(token) },
   );
 
   if (!token) {
@@ -60,8 +60,12 @@ export default function Command() {
       ) : (
         (data?.results || []).map((item) => (
           <List.Item
+            key={item.id}
             icon={item.thumb}
             title={item.title}
+            subtitle={[item.year && String(item.year), item.catno]
+              .filter(Boolean)
+              .join(", ")}
             accessories={[
               {
                 text: item.user_data.in_collection

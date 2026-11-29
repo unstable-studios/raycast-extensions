@@ -1,3 +1,7 @@
+import { platform as getOsPlatform, release as getOsRelease } from "node:os";
+import { environment } from "@raycast/api";
+import { parse } from "yaml";
+
 export type Skill = {
   id: string;
   skillId: string;
@@ -6,6 +10,33 @@ export type Skill = {
   source: string;
 };
 
+export type AuditStatus = "pass" | "warn" | "fail" | "unknown";
+
+export type SkillAudit = {
+  provider: string;
+  providerLabel?: string;
+  status: AuditStatus;
+  url?: string;
+};
+
+export const AUDIT_PROVIDER_LABELS: Record<string, string> = {
+  "agent-trust-hub": "Gen Agent Trust Hub",
+  socket: "Socket",
+  snyk: "Snyk",
+};
+
+function formatSlugLabel(slug: string): string {
+  return slug
+    .split(/[-_]+/)
+    .filter(Boolean)
+    .map((word) => `${word.slice(0, 1).toUpperCase()}${word.slice(1)}`)
+    .join(" ");
+}
+
+export function formatAuditProviderLabel(audit: Pick<SkillAudit, "provider" | "providerLabel">): string {
+  return audit.providerLabel ?? AUDIT_PROVIDER_LABELS[audit.provider] ?? formatSlugLabel(audit.provider);
+}
+
 export type SearchResponse = {
   query: string;
   searchType: string;
@@ -13,18 +44,87 @@ export type SearchResponse = {
   count: number;
 };
 
+export type SkillLockEntry = {
+  source: string;
+  sourceType: string;
+  sourceUrl?: string;
+  ref?: string;
+  skillPath?: string;
+  skillFolderHash: string;
+  installedAt: string;
+  updatedAt: string;
+};
+
 export type InstalledSkill = {
   name: string;
   path: string;
   agents: string[];
   agentCount: number;
+  hasUpdate?: boolean;
+  source?: string;
+  sourceType?: string;
+  sourceUrl?: string;
+  ref?: string;
+  installedAt?: string;
+  updatedAt?: string;
+  managedBySkillsCli?: boolean;
+  mutableAgents?: string[];
 };
 
-export const API_BASE_URL = "https://skills.sh/api";
+export type SkillFrontmatter = {
+  description?: string;
+  license?: string;
+  compatibility?: string;
+  "allowed-tools"?: string | string[];
+};
+
+/**
+ * Normalizes allowed-tools to always be an array.
+ * YAML parsing may return a single string instead of an array
+ * when only one tool is specified (e.g., "allowed-tools: Bash").
+ */
+export function normalizeAllowedTools(tools: string | string[] | undefined): string[] {
+  if (!tools) return [];
+  if (Array.isArray(tools)) return tools;
+  return [tools];
+}
+
+export const SKILLS_BASE_URL = "https://skills.sh";
+export const API_BASE_URL = `${SKILLS_BASE_URL}/api`;
 const REPO_URL = "https://github.com/raycast/extensions";
+const ISSUE_TEMPLATE = "extension_bug_report.yml";
+
+export function parseFrontmatter(content: string): { frontmatter: SkillFrontmatter; body: string } {
+  const match = content.match(/^\uFEFF?---\s*\n([\s\S]*?)\n---\s*(?:\n|$)([\s\S]*)$/);
+  if (!match) return { frontmatter: {}, body: content };
+
+  const body = match[2];
+  const frontmatter: SkillFrontmatter = {};
+
+  try {
+    // The delimiter's preceding newline belongs to YAML block scalar chomping.
+    const parsed: unknown = parse(`${match[1]}\n`);
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+      return { frontmatter, body };
+    }
+
+    const metadata = parsed as Record<string, unknown>;
+    for (const key of ["description", "license", "compatibility"] as const) {
+      if (typeof metadata[key] === "string") frontmatter[key] = metadata[key];
+    }
+    const tools = metadata["allowed-tools"];
+    if (typeof tools === "string" || (Array.isArray(tools) && tools.every((tool) => typeof tool === "string"))) {
+      frontmatter["allowed-tools"] = tools;
+    }
+  } catch {
+    // Invalid frontmatter should not prevent reading the Markdown body.
+  }
+
+  return { frontmatter, body };
+}
 
 export function removeFrontmatter(content: string): string {
-  return content.replace(/^---\s*\n[\s\S]*?\n---\s*\n/, "");
+  return parseFrontmatter(content).body;
 }
 
 export function formatInstalls(count: number): string {
@@ -40,8 +140,40 @@ export function formatInstalls(count: number): string {
   return count.toString();
 }
 
+export function formatRelativeDate(isoDate: string): string {
+  const diff = Date.now() - new Date(isoDate).getTime();
+  if (Number.isNaN(diff) || diff < 0) return "Unknown";
+  const seconds = Math.floor(diff / 1000);
+  const minutes = Math.floor(seconds / 60);
+  const hours = Math.floor(minutes / 60);
+  const days = Math.floor(hours / 24);
+  const months = Math.floor(days / 30);
+  const years = Math.floor(months / 12);
+
+  if (years > 0) return `${years} year${years > 1 ? "s" : ""} ago`;
+  if (months > 0) return `${months} month${months > 1 ? "s" : ""} ago`;
+  if (days > 0) return `${days} day${days > 1 ? "s" : ""} ago`;
+  if (hours > 0) return `${hours} hour${hours > 1 ? "s" : ""} ago`;
+  if (minutes > 0) return `${minutes} minute${minutes > 1 ? "s" : ""} ago`;
+  return "just now";
+}
+
+export function stripGitSuffix(url: string): string {
+  return url.endsWith(".git") ? url.slice(0, -4) : url;
+}
+
+export function buildSkillUrl({ source, skillId }: Skill): string {
+  return `${SKILLS_BASE_URL}/${source}/${skillId}`;
+}
+
 export function buildInstallCommand(skill: Skill): string {
   return `npx skills add ${skill.source}@${skill.skillId}`;
+}
+
+export function isGithubBackedInstalledSkill(
+  installedSkill: InstalledSkill,
+): installedSkill is InstalledSkill & { source: string } {
+  return Boolean(installedSkill.source && installedSkill.sourceType === "github" && !installedSkill.ref);
 }
 
 export function deduplicateSkills(skills: Skill[]): Skill[] {
@@ -54,13 +186,37 @@ export function deduplicateSkills(skills: Skill[]): Skill[] {
 }
 
 export function getOwner(skill: Skill): string {
-  return (skill.source ?? "").split("/")[0] || "unknown";
+  return skill.source.split("/")[0] || "unknown";
 }
 
-export function buildIssueUrl(endpoint: string, error: Error): string {
-  const title = encodeURIComponent(`[API Error] ${endpoint} request failed`);
-  const body = encodeURIComponent(
-    `## Error Details\n\n- **Endpoint:** \`${endpoint}\`\n- **Error:** ${error.message}\n- **Date:** ${new Date().toISOString()}\n`,
-  );
-  return `${REPO_URL}/issues/new?title=${title}&body=${body}`;
+export function buildGithubIssueUrl({
+  title,
+  description,
+  error,
+  reproductionSteps = [],
+}: {
+  title: string;
+  description: string;
+  error: Error;
+  reproductionSteps?: string[];
+}): string {
+  const issueTitle = title.startsWith("[Skills]") ? title : `[Skills] ${title}`;
+  const extensionUrl = `https://www.raycast.com/${environment.ownerOrAuthorName}/${environment.extensionName}`;
+  const repro = reproductionSteps.map((step, index) => `${index + 1}. ${step}`).join("\n");
+  const currentBehaviour = error.stack
+    ? [`Error: ${error.message}`, "", "```", error.stack, "```"].join("\n")
+    : `Error: ${error.message}`;
+  const query = new URLSearchParams({
+    template: ISSUE_TEMPLATE,
+    title: issueTitle,
+    "extension-url": extensionUrl,
+    "raycast-version": environment.raycastVersion,
+    "os-version": `${getOsPlatform()} ${getOsRelease()}`,
+    description,
+    repro,
+    "current-behaviour": currentBehaviour,
+    "expected-behaviour": "The action should complete without throwing an error.",
+  });
+
+  return `${REPO_URL}/issues/new?${query.toString()}`;
 }

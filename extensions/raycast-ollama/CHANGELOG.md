@@ -1,5 +1,56 @@
 # raycast-ollama Changelog
 
+## [Improvement] - 2026-09-28
+
+- Added per-command model settings with global defaults fallback
+- Added "Change Model" and "Change Reasoning" actions to 15 commands (accessible from root search)
+- Added "Configure Command Models" command to manage all command settings at once
+- Added "Set as Default Model" action in Manage Models
+- Added "Global Model Settings" command with model dropdown
+- Replaced generic "💾 Loading..." toast with descriptive "🔌 Connecting to Ollama..." toast at inference start
+- Kept "🤔 Thinking...", "✍️ Typing...", "🧰 Tool Calling...", "👍 Done." toasts for stream phases
+
+## [Raycast Model Provider] - 2026-09-24
+
+- Use models from your local and remote Ollama servers directly in Raycast AI, with streamed responses, conversation history, vision, and tool calling when supported.
+
+## [Improvement] - 2026-09-22
+
+- [Improvement] new per-command "Auto-Replace Selected Text" preference on the commands that rewrite their input: when enabled, the generated answer replaces the selected text automatically instead of waiting for you to copy or paste it. Disabled by default, and skipped when the answer did not complete cleanly or when the input came from the clipboard rather than a selection.
+- [Improvement] Command "Create Custom Command": new "Auto-Replace" option, so a custom command can replace the selected text automatically too.
+
+## [Improvement] - 2026-09-07
+
+- [Improvement] added "Paste in Active App" action for all commands, which pastes the answer on the active application.
+
+## [Fix] - 2026-09-04
+
+- Fixed model discovery timing out too quickly and showing connection failures as an empty installed-model list.
+- Fixed Manage Models and Loaded Models crashing when a remote Ollama server omits a loaded model's context length.
+
+## [Fix] - 2026-06-16
+
+- [Fix] Command "Chat with Ollama" and "Answer" commands: fixed a bug in the thinking rendering during streaming. The thinking text could stop updating mid-generation while the stream continued and the final answer appeared. The root cause was a missing flush of the pending `textThinkingBuffer` on stream termination (`emitDone`) combined with a `else if` in the throttle path that prevented symmetric flushing of thinking and content buffers.
+
+## [Improvement] - 2026-05-26
+
+- Command "Chat with Ollama": new system prompt with current date and system information in the context.
+- Command "Chat with Ollama": internet search using Ollama Search API. API Key Requied. Enabled by default.
+- Command "Chat with Ollama": improved tool call.
+- UI Improvements.
+
+## [Improvement and Fix] - 2026-05-18
+
+- [Improvement] The thinking process is now shown in a separate section.
+- [Improvement] You can now choose the level of thinking effort.
+- [Improvement] Improved rendering performance for all commands.
+- [Improvement] Minor UI changes.
+- [Fix] Missing Actions on empty Chat
+
+## [Improvement] - 2026-04-06
+
+- Added AI Extension "Web Search" and "Web Fetch". This feature requires the Ollama Web Search API Key.
+
 ## [Improvement and Fix] - 2026-02-02
 
 - [Improvement] Command "Manage Models": added "Load Model on Memory" action, which loads the model on memory with no expiration date.
@@ -61,10 +112,10 @@
 ## [Improvement] - 2024-06-03
 
 - **Command 'Manage Models'**: Support for multiple configured Ollama Server, manage and use models from different server.
-- **Command 'Custom Command'**: changed prompt format to the [Raycast Prompt Explorer](https://prompts.ray.so/) one. More details on supported tag on the *README.md*. ***WARNING***: This change combined with allowing multiple Ollama server feature break all configured custom command so all custom commands need to be reconfigured.
+- **Command 'Custom Command'**: changed prompt format to the [Raycast Prompt Explorer](https://prompts.ray.so/) one. More details on supported tag on the _README.md_. **_WARNING_**: This change combined with allowing multiple Ollama server feature break all configured custom command so all custom commands need to be reconfigured.
 - **Command 'Summarize Website'**: New command that summarize the content of the current web browser tab. For this feature [Raycast Browser Extentision](https://www.raycast.com/browser-extension) is required.
 - **Command 'Chat with Ollama'**: Improved UI, combine models from different Ollama Server and use browser content on prompt with [Raycast Browser Extentision](https://www.raycast.com/browser-extension).
-- Added support for *keep_alive*, you can now chose how many minutes the model must stay on memory.
+- Added support for _keep_alive_, you can now chose how many minutes the model must stay on memory.
 
 ## [BugFix] - 2024-03-12
 

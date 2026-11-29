@@ -1,6 +1,19 @@
 import { List } from "@raycast/api";
-import { DroidUsage, DroidError } from "./types";
-import { renderErrorDetail, renderNoDataDetail, getLoadingAccessory, getNoDataAccessory } from "../agents/ui";
+
+import { formatPercentDisplay, toDisplayPercent } from "../agents/percentage-display.ts";
+import type { Accessory } from "../agents/types.ts";
+import {
+  renderErrorOrNoData,
+  formatErrorOrNoData,
+  getLoadingAccessory,
+  getNoDataAccessory,
+  getPercentageDisplayMode,
+  generatePieIcon,
+  generateAsciiBar,
+} from "../agents/ui.tsx";
+import type { DroidUsage, DroidError } from "./types.ts";
+
+const toFixed1 = (value: number): string => value.toFixed(1);
 
 function formatDate(timestamp: number): string {
   if (!timestamp) return "N/A";
@@ -13,29 +26,29 @@ function formatNumber(num: number): string {
 }
 
 export function formatDroidUsageText(usage: DroidUsage | null, error: DroidError | null): string {
-  if (error) {
-    return `Droid Usage\nStatus: Error\nType: ${error.type}\nMessage: ${error.message}`;
-  }
-  if (!usage) {
-    return "Droid Usage\nStatus: No data available";
+  const fallback = formatErrorOrNoData("Droid", usage, error);
+  if (fallback !== null) return fallback;
+  const u = usage as DroidUsage;
+
+  const mode = getPercentageDisplayMode();
+  let text = `Droid Usage\nBilling Period: ${formatDate(u.startDate)} - ${formatDate(u.endDate)}`;
+  text += `\n\nStandard Plan: ${formatPercentDisplay((1 - u.standard.usedRatio) * 100, mode, toFixed1)}`;
+  text += `\n${generateAsciiBar(toDisplayPercent((1 - u.standard.usedRatio) * 100, mode))}`;
+  text += `\nTokens Used: ${formatNumber(u.standard.orgTotalTokensUsed)} / ${formatNumber(u.standard.totalAllowance)}`;
+  text += `\nUser Tokens: ${formatNumber(u.standard.userTokens)}`;
+  text += `\nBasic Allowance: ${formatNumber(u.standard.basicAllowance)}`;
+  if (u.standard.orgOverageUsed > 0) {
+    text += `\nOverage Used: ${formatNumber(u.standard.orgOverageUsed)}`;
   }
 
-  let text = `Droid Usage\nBilling Period: ${formatDate(usage.startDate)} - ${formatDate(usage.endDate)}`;
-  text += `\n\nStandard Plan: ${((1 - usage.standard.usedRatio) * 100).toFixed(1)}% remaining`;
-  text += `\nTokens Used: ${formatNumber(usage.standard.orgTotalTokensUsed)} / ${formatNumber(usage.standard.totalAllowance)}`;
-  text += `\nUser Tokens: ${formatNumber(usage.standard.userTokens)}`;
-  text += `\nBasic Allowance: ${formatNumber(usage.standard.basicAllowance)}`;
-  if (usage.standard.orgOverageUsed > 0) {
-    text += `\nOverage Used: ${formatNumber(usage.standard.orgOverageUsed)}`;
-  }
-
-  if (usage.premium.totalAllowance > 0) {
-    text += `\n\nPremium Plan: ${((1 - usage.premium.usedRatio) * 100).toFixed(1)}% remaining`;
-    text += `\nTokens Used: ${formatNumber(usage.premium.orgTotalTokensUsed)} / ${formatNumber(usage.premium.totalAllowance)}`;
-    text += `\nUser Tokens: ${formatNumber(usage.premium.userTokens)}`;
-    text += `\nBasic Allowance: ${formatNumber(usage.premium.basicAllowance)}`;
-    if (usage.premium.orgOverageUsed > 0) {
-      text += `\nOverage Used: ${formatNumber(usage.premium.orgOverageUsed)}`;
+  if (u.premium.totalAllowance > 0) {
+    text += `\n\nPremium Plan: ${formatPercentDisplay((1 - u.premium.usedRatio) * 100, mode, toFixed1)}`;
+    text += `\n${generateAsciiBar(toDisplayPercent((1 - u.premium.usedRatio) * 100, mode))}`;
+    text += `\nTokens Used: ${formatNumber(u.premium.orgTotalTokensUsed)} / ${formatNumber(u.premium.totalAllowance)}`;
+    text += `\nUser Tokens: ${formatNumber(u.premium.userTokens)}`;
+    text += `\nBasic Allowance: ${formatNumber(u.premium.basicAllowance)}`;
+    if (u.premium.orgOverageUsed > 0) {
+      text += `\nOverage Used: ${formatNumber(u.premium.orgOverageUsed)}`;
     }
   }
 
@@ -43,51 +56,48 @@ export function formatDroidUsageText(usage: DroidUsage | null, error: DroidError
 }
 
 export function renderDroidDetail(usage: DroidUsage | null, error: DroidError | null): React.ReactNode {
-  if (error) {
-    return renderErrorDetail(error);
-  }
-
-  if (!usage) {
-    return renderNoDataDetail();
-  }
+  const fallback = renderErrorOrNoData(usage, error);
+  if (fallback !== null) return fallback;
+  const u = usage as DroidUsage;
+  const mode = getPercentageDisplayMode();
 
   return (
     <List.Item.Detail.Metadata>
       <List.Item.Detail.Metadata.Label
         title="Billing Period"
-        text={`${formatDate(usage.startDate)} - ${formatDate(usage.endDate)}`}
+        text={`${formatDate(u.startDate)} - ${formatDate(u.endDate)}`}
       />
       <List.Item.Detail.Metadata.Separator />
 
       <List.Item.Detail.Metadata.Label
         title="Standard Plan"
-        text={`${((1 - usage.standard.usedRatio) * 100).toFixed(1)}% remaining`}
+        text={`${generateAsciiBar(toDisplayPercent((1 - u.standard.usedRatio) * 100, mode))} ${formatPercentDisplay((1 - u.standard.usedRatio) * 100, mode, toFixed1)}`}
       />
       <List.Item.Detail.Metadata.Label
         title="Tokens Used"
-        text={`${formatNumber(usage.standard.orgTotalTokensUsed)} / ${formatNumber(usage.standard.totalAllowance)}`}
+        text={`${formatNumber(u.standard.orgTotalTokensUsed)} / ${formatNumber(u.standard.totalAllowance)}`}
       />
-      <List.Item.Detail.Metadata.Label title="User Tokens" text={formatNumber(usage.standard.userTokens)} />
-      <List.Item.Detail.Metadata.Label title="Basic Allowance" text={formatNumber(usage.standard.basicAllowance)} />
-      {usage.standard.orgOverageUsed > 0 && (
-        <List.Item.Detail.Metadata.Label title="Overage Used" text={formatNumber(usage.standard.orgOverageUsed)} />
+      <List.Item.Detail.Metadata.Label title="User Tokens" text={formatNumber(u.standard.userTokens)} />
+      <List.Item.Detail.Metadata.Label title="Basic Allowance" text={formatNumber(u.standard.basicAllowance)} />
+      {u.standard.orgOverageUsed > 0 && (
+        <List.Item.Detail.Metadata.Label title="Overage Used" text={formatNumber(u.standard.orgOverageUsed)} />
       )}
 
-      {usage.premium.totalAllowance > 0 && (
+      {u.premium.totalAllowance > 0 && (
         <>
           <List.Item.Detail.Metadata.Separator />
           <List.Item.Detail.Metadata.Label
             title="Premium Plan"
-            text={`${((1 - usage.premium.usedRatio) * 100).toFixed(1)}% remaining`}
+            text={`${generateAsciiBar(toDisplayPercent((1 - u.premium.usedRatio) * 100, mode))} ${formatPercentDisplay((1 - u.premium.usedRatio) * 100, mode, toFixed1)}`}
           />
           <List.Item.Detail.Metadata.Label
             title="Tokens Used"
-            text={`${formatNumber(usage.premium.orgTotalTokensUsed)} / ${formatNumber(usage.premium.totalAllowance)}`}
+            text={`${formatNumber(u.premium.orgTotalTokensUsed)} / ${formatNumber(u.premium.totalAllowance)}`}
           />
-          <List.Item.Detail.Metadata.Label title="User Tokens" text={formatNumber(usage.premium.userTokens)} />
-          <List.Item.Detail.Metadata.Label title="Basic Allowance" text={formatNumber(usage.premium.basicAllowance)} />
-          {usage.premium.orgOverageUsed > 0 && (
-            <List.Item.Detail.Metadata.Label title="Overage Used" text={formatNumber(usage.premium.orgOverageUsed)} />
+          <List.Item.Detail.Metadata.Label title="User Tokens" text={formatNumber(u.premium.userTokens)} />
+          <List.Item.Detail.Metadata.Label title="Basic Allowance" text={formatNumber(u.premium.basicAllowance)} />
+          {u.premium.orgOverageUsed > 0 && (
+            <List.Item.Detail.Metadata.Label title="Overage Used" text={formatNumber(u.premium.orgOverageUsed)} />
           )}
         </>
       )}
@@ -95,11 +105,7 @@ export function renderDroidDetail(usage: DroidUsage | null, error: DroidError | 
   );
 }
 
-export function getDroidAccessory(
-  usage: DroidUsage | null,
-  error: DroidError | null,
-  isLoading: boolean,
-): { text: string; tooltip?: string } {
+export function getDroidAccessory(usage: DroidUsage | null, error: DroidError | null, isLoading: boolean): Accessory {
   if (isLoading) {
     return getLoadingAccessory("Droid");
   }
@@ -121,18 +127,23 @@ export function getDroidAccessory(
     return getNoDataAccessory();
   }
 
-  const standardRemaining = ((1 - usage.standard.usedRatio) * 100).toFixed(1);
+  const mode = getPercentageDisplayMode();
+  const standardPercent = (1 - usage.standard.usedRatio) * 100;
+  const standardDisplay = toDisplayPercent(standardPercent, mode).toFixed(1);
+  const icon = generatePieIcon(standardPercent);
 
   if (usage.premium.totalAllowance > 0) {
-    const premiumRemaining = ((1 - usage.premium.usedRatio) * 100).toFixed(1);
+    const premiumDisplay = toDisplayPercent((1 - usage.premium.usedRatio) * 100, mode).toFixed(1);
     return {
-      text: `${standardRemaining}%`,
-      tooltip: `Standard: ${standardRemaining}% | Premium: ${premiumRemaining}%`,
+      icon,
+      text: `${standardDisplay}%`,
+      tooltip: `Standard: ${standardDisplay}% | Premium: ${premiumDisplay}%`,
     };
   }
 
   return {
-    text: `${standardRemaining}%`,
+    icon,
+    text: `${standardDisplay}%`,
     tooltip: `Standard Plan: ${formatNumber(usage.standard.orgTotalTokensUsed)} / ${formatNumber(usage.standard.totalAllowance)} tokens`,
   };
 }

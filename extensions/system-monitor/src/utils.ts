@@ -1,5 +1,4 @@
-import { exec } from "child_process";
-import { promisify } from "util";
+export { execf, execTail } from "./lib/exec";
 
 export const formatBytes = (bytes: number): string => {
   const decimals = 2;
@@ -11,9 +10,17 @@ export const formatBytes = (bytes: number): string => {
   const k = 1024;
   const dm: number = decimals < 0 ? 0 : decimals;
   const sizes: string[] = ["B", "KB", "MB", "GB", "TB", "PB", "EB", "ZB", "YB"];
-  const i: number = Math.floor(Math.log(bytes) / Math.log(k));
+  // Fractional rates (sub-1 B/s) would index below the array; clamp to bytes.
+  let i: number = Math.min(Math.max(Math.floor(Math.log(bytes) / Math.log(k)), 0), sizes.length - 1);
+  let value = parseFloat((bytes / Math.pow(k, i)).toFixed(dm));
 
-  return `${parseFloat((bytes / Math.pow(k, i)).toFixed(dm))} ${sizes[i]}`;
+  // 1048575 B is 1023.999 KB, which rounds to 1024: show it as the next unit instead
+  if (value >= k && i < sizes.length - 1) {
+    i += 1;
+    value = parseFloat((bytes / Math.pow(k, i)).toFixed(dm));
+  }
+
+  return `${value} ${sizes[i]}`;
 };
 
 export const isObjectEmpty = (obj: object): boolean => {
@@ -22,13 +29,6 @@ export const isObjectEmpty = (obj: object): boolean => {
   }
 
   return true;
-};
-
-export const execp = async (command: string): Promise<string> => {
-  const execp = promisify(exec);
-  const output = await execp(command);
-
-  return output.stdout.trim();
 };
 
 export const convertMsToTime = (milliseconds: number): string => {
@@ -46,7 +46,7 @@ export const convertMsToTime = (milliseconds: number): string => {
 };
 
 export const convertMinutesToHours = (minutes: number): string => {
-  return `${`0${(minutes / 60) ^ 0}`.slice(-2)}:${`0${minutes % 60}`.slice(-2)}`;
+  return `${`0${Math.floor(minutes / 60)}`.slice(-2)}:${`0${minutes % 60}`.slice(-2)}`;
 };
 
 export const openActivityMonitorAppleScript = (radioButtonNumber?: number | null): string => {
@@ -81,4 +81,8 @@ export const openActivityMonitorAppleScript = (radioButtonNumber?: number | null
     end tell
   end tell
 `;
+};
+
+export const formatMegabytesAsGigabytes = (megabytes: number): string => {
+  return `${(megabytes / 1024).toFixed(1)} GB`;
 };

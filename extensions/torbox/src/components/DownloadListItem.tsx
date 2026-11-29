@@ -1,13 +1,19 @@
-import { ActionPanel, Action, List, Icon, Color, showToast, Toast, Clipboard } from "@raycast/api";
+import { ActionPanel, Action, List, Icon, Color, showToast, Toast } from "@raycast/api";
 import { Download } from "../types";
-import { getDownloadLink, deleteDownload, deleteQueuedDownload } from "../api/downloads";
+import { deleteDownload, deleteQueuedDownload } from "../api/downloads";
 import { formatBytes, formatTypeLabel } from "../utils/formatters";
+import { isVideoFile, openInPlayer } from "../utils/video";
+import { copyDownloadLink } from "../utils/downloads";
+import { VideoPlayers } from "../hooks/useVideoPlayers";
 import { DownloadFiles } from "./DownloadFiles";
+import { RecentDownload } from "../hooks/useRecentDownloads";
 
 interface DownloadListItemProps {
   download: Download;
   apiKey: string;
+  videoPlayers: VideoPlayers;
   onRefresh: () => void;
+  onOpen?: (recent: RecentDownload) => void;
 }
 
 const isFailed = (state: string): boolean => state.toLowerCase().startsWith("failed");
@@ -39,21 +45,6 @@ const formatSubtitle = (download: Download): string => {
   return `${formatBytes(download.size)} · ${typeLabel}${fileCount}`;
 };
 
-const copyDownloadLink = async (apiKey: string, download: Download) => {
-  try {
-    await showToast({ style: Toast.Style.Animated, title: "Getting download link..." });
-    const link = await getDownloadLink(apiKey, download.type, download.id);
-    await Clipboard.copy(link);
-    await showToast({ style: Toast.Style.Success, title: "Download link copied!" });
-  } catch (error) {
-    await showToast({
-      style: Toast.Style.Failure,
-      title: "Failed to get download link",
-      message: error instanceof Error ? error.message : "Unknown error",
-    });
-  }
-};
-
 const handleDelete = async (apiKey: string, download: Download, onRefresh: () => void) => {
   try {
     await showToast({ style: Toast.Style.Animated, title: "Deleting download..." });
@@ -75,11 +66,14 @@ const handleDelete = async (apiKey: string, download: Download, onRefresh: () =>
   }
 };
 
-export const DownloadListItem = ({ download, apiKey, onRefresh }: DownloadListItemProps) => {
+export const DownloadListItem = ({ download, apiKey, videoPlayers, onRefresh, onOpen }: DownloadListItemProps) => {
   const status = getStatus(download);
-  const isReady = !download.isQueued && (download.download_finished || download.progress >= 1);
+  const isDownloadReady = !download.isQueued && (download.download_finished || download.progress >= 1);
   const hasMultipleFiles = download.files.length > 1;
+  const isSingleVideoFile =
+    download.files.length === 1 && isVideoFile(download.files[0].short_name || download.files[0].name);
   const subtitle = formatSubtitle(download);
+  const { players, setDefaultPlayer } = videoPlayers;
 
   return (
     <List.Item
@@ -89,16 +83,46 @@ export const DownloadListItem = ({ download, apiKey, onRefresh }: DownloadListIt
       actions={
         <ActionPanel>
           <ActionPanel.Section>
-            {isReady && <Action title="Copy Download Link" onAction={() => copyDownloadLink(apiKey, download)} />}
+            {isDownloadReady &&
+              isSingleVideoFile &&
+              players.map((player) => (
+                <Action
+                  key={player.name}
+                  title={`Open in ${player.name}`}
+                  icon={Icon.Play}
+                  onAction={() =>
+                    openInPlayer(apiKey, download, player, undefined, () =>
+                      onOpen?.({
+                        downloadId: download.id,
+                        type: download.type,
+                        fileId: download.files[0]?.id,
+                      }),
+                    )
+                  }
+                />
+              ))}
+            {isDownloadReady && (
+              <Action title="Copy Download Link" icon={Icon.Link} onAction={() => copyDownloadLink(apiKey, download)} />
+            )}
             {hasMultipleFiles && (
               <Action.Push
                 title="View Files"
                 icon={Icon.List}
                 shortcut={{ modifiers: ["cmd"], key: "return" }}
-                target={<DownloadFiles download={download} apiKey={apiKey} />}
+                target={<DownloadFiles download={download} apiKey={apiKey} onOpen={onOpen} />}
+                onPush={() => onOpen?.({ downloadId: download.id, type: download.type })}
               />
             )}
           </ActionPanel.Section>
+          {isSingleVideoFile && players.length > 1 && (
+            <ActionPanel.Section>
+              <ActionPanel.Submenu title="Set Default Player" icon={Icon.Star}>
+                {players.map((player) => (
+                  <Action key={player.name} title={player.name} onAction={() => setDefaultPlayer(player)} />
+                ))}
+              </ActionPanel.Submenu>
+            </ActionPanel.Section>
+          )}
           <ActionPanel.Section>
             <Action title="Refresh All Downloads" shortcut={{ modifiers: ["cmd"], key: "r" }} onAction={onRefresh} />
             <Action

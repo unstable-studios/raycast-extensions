@@ -2,11 +2,12 @@
   "$schema": "https://www.raycast.com/schemas/extension.json",
   "name": "openrouter-model-search",
   "title": "OpenRouter Model Search",
-  "description": "Search OpenRouter's AI model catalog.",
+  "description": "Search OpenRouter's AI model catalog, copy model IDs and open models on OpenRouter or Hugging Face.",
   "icon": "extension-icon.png",
   "author": "mutewinter",
   "contributors": [
-    "0xdhrv"
+    "0xdhrv",
+    "ridemountainpig"
   ],
   "license": "MIT",
   "categories": [

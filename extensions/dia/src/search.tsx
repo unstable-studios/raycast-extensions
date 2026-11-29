@@ -1,52 +1,89 @@
+import { isWindows } from "./platform";
 import { List } from "@raycast/api";
 import { useCachedState } from "@raycast/utils";
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { BookmarkListItem } from "./components/BookmarkListItem";
 import { HistoryListItem } from "./components/HistoryListItem";
 import { SuggestionListItem } from "./components/SuggestionListItem";
 import { TabListItem } from "./components/TabListItem";
+import { URLListItem } from "./components/URLListItem";
 import withVersionCheck from "./components/VersionCheck";
 import { useSearchHistory, useTabs, useBookmarks } from "./dia";
 import { useGoogleSuggestions } from "./google";
-import { filterHistory, filterTabs } from "./utils";
+import { getSearchEngine, getSearchUrl } from "./search-engines";
+import { filterHistory, filterTabs, isLikelyURL } from "./utils";
 
 type ViewMode = "all" | "pinned-tabs" | "open-tabs" | "bookmarks" | "history" | "suggestions";
+
+function useDebouncedValue<T>(value: T, delayMs: number): T {
+  const [debounced, setDebounced] = useState(value);
+  const timer = useRef<ReturnType<typeof setTimeout>>(undefined);
+
+  useEffect(() => {
+    timer.current = setTimeout(() => setDebounced(value), delayMs);
+    return () => clearTimeout(timer.current);
+  }, [value, delayMs]);
+
+  return debounced;
+}
 
 function Command() {
   const [searchText, setSearchText] = useState<string>("");
   const [viewMode, setViewMode] = useCachedState<ViewMode>("view-mode", "all");
 
-  const { isLoading: isLoadingTabs, data: tabs, revalidate: revalidateTabs } = useTabs();
-  const { isLoading: isLoadingHistory, data: history, permissionView } = useSearchHistory(searchText);
-  const { isLoading: isLoadingBookmarks, data: bookmarks } = useBookmarks(searchText);
-  const { isLoading: isLoadingGoogleSuggestions, data: googleSuggestions } = useGoogleSuggestions(searchText);
+  // Immediate: tabs filter + URL detection (cheap, local)
+  // Debounced: history SQL + Google API + bookmarks file I/O (expensive)
+  const debouncedSearch = useDebouncedValue(searchText, 200);
+  const searchEngine = getSearchEngine();
+
+  const { isLoading: isLoadingTabs, data: tabs, revalidate: revalidateTabs, mutate: mutateTabs } = useTabs();
+  const { data: history, permissionView } = useSearchHistory(debouncedSearch);
+  const { data: bookmarks } = useBookmarks(debouncedSearch);
+  const { data: googleSuggestions } = useGoogleSuggestions(debouncedSearch, searchEngine.id === "google");
+  const suggestions =
+    searchEngine.id === "google"
+      ? googleSuggestions
+      : debouncedSearch
+        ? [
+            {
+              id: `search-${searchEngine.id}-${debouncedSearch}`,
+              query: debouncedSearch,
+              url: getSearchUrl(debouncedSearch, searchEngine),
+            },
+          ]
+        : [];
+
+  // Tab filtering is instant (local array filter) — uses immediate searchText
+  const filteredTabs = useMemo(() => filterTabs(tabs, searchText), [tabs, searchText]);
+  const filteredHistory = useMemo(() => filterHistory(history, tabs), [history, tabs]);
 
   if (permissionView) {
     return permissionView;
   }
 
-  const filteredTabs = useMemo(() => filterTabs(tabs, searchText), [tabs, searchText]);
-  const filteredHistory = useMemo(() => filterHistory(history, tabs), [history, tabs]);
-
-  const shouldShow = (section: ViewMode) => viewMode === "all" || viewMode === section;
+  const effectiveView = isWindows && viewMode === "pinned-tabs" ? "all" : viewMode;
+  const shouldShow = (section: ViewMode) => effectiveView === "all" || effectiveView === section;
+  const detectedURL = searchText && isLikelyURL(searchText) ? searchText.trim() : null;
 
   return (
     <List
-      isLoading={isLoadingTabs || isLoadingHistory || isLoadingBookmarks || isLoadingGoogleSuggestions}
-      searchBarPlaceholder="Search tabs, bookmarks and browsing history..."
+      isLoading={isLoadingTabs}
+      searchBarPlaceholder={
+        isWindows ? "Search tabs, bookmarks and browsing history..." : "Search tabs, bookmarks and browsing history..."
+      }
       searchText={searchText}
       onSearchTextChange={setSearchText}
       searchBarAccessory={
         <List.Dropdown
           tooltip="Filter View"
-          value={viewMode}
+          value={effectiveView}
           onChange={(newValue) => setViewMode(newValue as ViewMode)}
         >
           <List.Dropdown.Section>
             <List.Dropdown.Item title="All" value="all" />
           </List.Dropdown.Section>
           <List.Dropdown.Section>
-            <List.Dropdown.Item title="Pinned Tabs" value="pinned-tabs" />
+            {!isWindows && <List.Dropdown.Item title="Pinned Tabs" value="pinned-tabs" />}
             <List.Dropdown.Item title="Open Tabs" value="open-tabs" />
             <List.Dropdown.Item title="Bookmarks" value="bookmarks" />
             <List.Dropdown.Item title="History" value="history" />
@@ -55,6 +92,12 @@ function Command() {
         </List.Dropdown>
       }
     >
+      {detectedURL && (
+        <List.Section title="Open URL">
+          <URLListItem url={detectedURL} searchText={searchText} />
+        </List.Section>
+      )}
+
       {shouldShow("pinned-tabs") && (
         <List.Section title="Pinned Tabs">
           {filteredTabs
@@ -65,6 +108,7 @@ function Command() {
                 tab={tab}
                 searchText={searchText}
                 onTabAction={revalidateTabs}
+                mutateTabs={mutateTabs}
               />
             ))}
         </List.Section>
@@ -80,12 +124,13 @@ function Command() {
                 tab={tab}
                 searchText={searchText}
                 onTabAction={revalidateTabs}
+                mutateTabs={mutateTabs}
               />
             ))}
         </List.Section>
       )}
 
-      {shouldShow("bookmarks") && !isLoadingTabs && searchText && (
+      {shouldShow("bookmarks") && debouncedSearch && (
         <List.Section title="Bookmarks">
           {bookmarks?.map((bookmark) => (
             <BookmarkListItem
@@ -103,11 +148,11 @@ function Command() {
         </List.Section>
       )}
 
-      {shouldShow("history") && !isLoadingTabs && (
+      {shouldShow("history") && (
         <List.Section title="History">
           {filteredHistory?.map((item) => (
             <HistoryListItem
-              key={`history-${item.id}`}
+              key={`history-${item.profileId ?? ""}-${item.id}`}
               item={item}
               searchText={searchText}
               onHistoryAction={revalidateTabs}
@@ -116,9 +161,9 @@ function Command() {
         </List.Section>
       )}
 
-      {shouldShow("suggestions") && !isLoadingTabs && searchText && (
-        <List.Section title="Google Suggestions">
-          {googleSuggestions?.map((suggestion) => (
+      {shouldShow("suggestions") && debouncedSearch && (
+        <List.Section title={searchEngine.id === "google" ? "Google Suggestions" : `${searchEngine.name} Search`}>
+          {suggestions?.map((suggestion) => (
             <SuggestionListItem key={suggestion.id} suggestion={suggestion} onSuggestionAction={revalidateTabs} />
           ))}
         </List.Section>

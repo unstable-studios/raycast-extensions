@@ -27,12 +27,20 @@ interface GitHubPR {
   title: string;
   html_url: string;
   merged_at: string | null;
+  updated_at?: string;
   user: {
     login: string;
     html_url: string;
     avatar_url: string;
   };
   labels: { name: string }[];
+  /** Source branch. Raycast's convention is `ext/<slug>`, which resolves the slug for free. */
+  head?: { ref?: string };
+}
+
+interface GitHubPRFile {
+  filename: string;
+  status: "added" | "removed" | "modified" | "renamed" | "copied" | "changed" | "unchanged";
 }
 
 /** Unified item displayed in the list */
@@ -45,11 +53,13 @@ interface StoreItem {
   authorName: string;
   authorUrl: string;
   url: string;
-  type: "new" | "updated";
+  type: "new" | "updated" | "removed";
   /** For updated extensions: slug used to fetch changelog */
   extensionSlug?: string;
   /** GitHub PR URL for updated extensions */
   prUrl?: string;
+  /** PR title for an update, distinct from the extension description. */
+  changeSummary?: string;
   /** Supported platforms */
   platforms?: string[];
   /** Extension version from package.json */
@@ -60,6 +70,6 @@ interface StoreItem {
   extensionIcon?: string;
 }
 
-type FilterValue = "all" | "new" | "updated" | "my-updates";
+type FilterValue = "all" | "new" | "updated" | "my-updates" | "removed";
 
-export type { FeedAuthor, FeedItem, Feed, GitHubPR, StoreItem, FilterValue };
+export type { FeedAuthor, FeedItem, Feed, GitHubPR, GitHubPRFile, StoreItem, FilterValue };

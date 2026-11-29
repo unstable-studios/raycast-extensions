@@ -1,10 +1,18 @@
-import { Action, ActionPanel, Form, Icon, PopToRootType, showHUD } from "@raycast/api";
-import { nanoid } from "nanoid";
-import { getConnections, saveConnections } from "./storage.api";
+import { Action, ActionPanel, Form, Icon, PopToRootType, showHUD, useNavigation } from "@raycast/api";
+import { upsertConnection } from "./storage.api";
 import { ISSHConnection } from "./types";
-import { FormValidation, useForm } from "@raycast/utils";
+import { FormValidation, showFailureToast, useForm } from "@raycast/utils";
 
-export default function Main() {
+interface CreateProps {
+  connectionToEdit?: ISSHConnection;
+  connectionToDuplicate?: ISSHConnection;
+  duplicateName?: string;
+}
+
+export default function Main({ connectionToEdit, connectionToDuplicate, duplicateName }: CreateProps) {
+  const isEditing = !!connectionToEdit;
+  const { pop } = useNavigation();
+
   const { handleSubmit, itemProps } = useForm<ISSHConnection>({
     onSubmit(values) {
       saveConnection(values);
@@ -12,16 +20,23 @@ export default function Main() {
     validation: {
       name: FormValidation.Required,
     },
+    initialValues: connectionToEdit ?? {
+      ...connectionToDuplicate,
+      name: duplicateName,
+    },
   });
 
   async function saveConnection(connection: ISSHConnection) {
-    const existingConnections = await getConnections();
-    existingConnections.push({ ...connection, id: nanoid() });
-
-    await saveConnections(existingConnections);
-    await showHUD(`✅ Connection [${connection.name}] saved!`, {
-      popToRootType: PopToRootType.Immediate,
-    });
+    try {
+      await upsertConnection(connection, connectionToEdit);
+      if (isEditing) {
+        pop();
+      } else {
+        await showHUD(`Connection ${connection.name} Saved`, { popToRootType: PopToRootType.Immediate });
+      }
+    } catch (error) {
+      await showFailureToast(error, { title: "Could Not Save Connection" });
+    }
   }
 
   return (
