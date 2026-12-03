@@ -6,11 +6,7 @@ import { provider } from "./provider";
 import type { MeResponse, RecentResponse, SearchResponse } from "./types";
 
 type SortOrder =
-  | "newest"
-  | "oldest"
-  | "last-visited"
-  | "alpha-asc"
-  | "alpha-desc";
+  "newest" | "oldest" | "last-visited" | "alpha-asc" | "alpha-desc";
 
 const SORT_OPTIONS: { label: string; value: SortOrder }[] = [
   { label: "Newest", value: "newest" },
