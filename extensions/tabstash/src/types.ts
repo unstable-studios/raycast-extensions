@@ -25,9 +25,3 @@ export interface RecentResponse {
   items: LinkItem[];
   cursor: string | null;
 }
-
-export interface MeResponse {
-  sub: string;
-  email?: string;
-  ai_enabled?: boolean;
-}

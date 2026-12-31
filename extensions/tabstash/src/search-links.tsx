@@ -3,14 +3,10 @@ import { getAccessToken, useFetch, withAccessToken } from "@raycast/utils";
 import { useState } from "react";
 import { LinkListItem } from "./components/link-list-item";
 import { provider } from "./provider";
-import type { MeResponse, RecentResponse, SearchResponse } from "./types";
+import type { RecentResponse, SearchResponse } from "./types";
 
 type SortOrder =
-  | "newest"
-  | "oldest"
-  | "last-visited"
-  | "alpha-asc"
-  | "alpha-desc";
+  "newest" | "oldest" | "last-visited" | "alpha-asc" | "alpha-desc";
 
 const SORT_OPTIONS: { label: string; value: SortOrder }[] = [
   { label: "Newest", value: "newest" },
@@ -29,11 +25,6 @@ function SearchLinks(props: LaunchProps<{ arguments: Arguments.SearchLinks }>) {
   const headers = { Authorization: `Bearer ${token}` };
   const isSearching = searchText.length > 0;
 
-  // Fetch user profile once to detect AI feature availability
-  const { data: meData } = useFetch<MeResponse>("https://tabsta.sh/v1/me", {
-    headers,
-  });
-
   // Recent bookmarks — fetched when search is empty
   const { data: recentData, isLoading: recentLoading } =
     useFetch<RecentResponse>(
@@ -45,11 +36,11 @@ function SearchLinks(props: LaunchProps<{ arguments: Arguments.SearchLinks }>) {
       },
     );
 
-  // Search — use hybrid mode when the server reports AI is enabled for this user
-  const searchMode = meData?.ai_enabled ? "&mode=hybrid" : "";
+  // Search — hybrid: the words, close matches to them and, when the person
+  // has AI features on, meaning
   const { data: searchData, isLoading: searchLoading } =
     useFetch<SearchResponse>(
-      `https://tabsta.sh/v1/search?q=${encodeURIComponent(searchText)}&format=full&limit=20${searchMode}`,
+      `https://tabsta.sh/v1/search?q=${encodeURIComponent(searchText)}&format=full&limit=20&mode=hybrid`,
       {
         headers,
         execute: isSearching,

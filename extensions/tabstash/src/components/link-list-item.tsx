@@ -1,4 +1,4 @@
-import { Action, ActionPanel, Icon, List } from "@raycast/api";
+import { Action, ActionPanel, Icon, List, Keyboard } from "@raycast/api";
 import { getFavicon } from "@raycast/utils";
 
 interface LinkListItemProps {
@@ -68,7 +68,7 @@ export function LinkListItem({
             title="Open in TabStash"
             icon={Icon.Book}
             url={`https://tabsta.sh/item/${id}`}
-            shortcut={{ modifiers: ["cmd"], key: "o" }}
+            shortcut={Keyboard.Shortcut.Common.Open}
           />
           <Action.CopyToClipboard
             title="Copy URL"
@@ -78,7 +78,7 @@ export function LinkListItem({
           <Action.CopyToClipboard
             title="Copy Title"
             content={title || url}
-            shortcut={{ modifiers: ["cmd", "shift"], key: "c" }}
+            shortcut={Keyboard.Shortcut.Common.Copy}
           />
         </ActionPanel>
       }
